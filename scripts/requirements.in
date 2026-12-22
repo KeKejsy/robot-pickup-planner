@@ -1,0 +1,5 @@
+# Project-local Python analysis environment (Stage 5 plotting & statistics only)
+numpy
+pandas
+scipy
+matplotlib
