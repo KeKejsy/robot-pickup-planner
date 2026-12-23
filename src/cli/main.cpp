@@ -1,3 +1,4 @@
+#include "core/benchmark.hpp"
 #include "core/bitmask_dp.hpp"
 #include "core/exact_solver.hpp"
 #include "core/heuristic.hpp"
@@ -36,6 +37,7 @@ void print_usage() {
         << "      --ga-pop <int>              GA population size (default: 64)\n"
         << "      --ga-gens <int>             GA generations (default: 150)\n"
         << "      --export-convergence <csv>  Export convergence curves of SA/GA to CSV\n"
+        << "      --run-experiments <dir>     Run full Stage 5 controlled experiment suite into <dir>\n"
         << "      --print-route               Print full visited point IDs for each solver\n"
         << "  -h, --help                      Show this help\n";
 }
@@ -124,6 +126,7 @@ int main(int argc, char* argv[]) {
     double w_base_val = 10.0;
     bool show_route = false;
     std::string convergence_csv;
+    std::string experiments_dir;
 
     robot::SAOptions sa_opts;
     robot::GAOptions ga_opts;
@@ -164,6 +167,8 @@ int main(int argc, char* argv[]) {
                 ga_opts.generations = std::stoi(argv[++i]);
             } else if (arg == "--export-convergence" && i + 1 < argc) {
                 convergence_csv = argv[++i];
+            } else if (arg == "--run-experiments" && i + 1 < argc) {
+                experiments_dir = argv[++i];
             } else if (arg == "--print-route") {
                 show_route = true;
             } else if (arg == "--help" || arg == "-h") {
@@ -173,6 +178,11 @@ int main(int argc, char* argv[]) {
                 std::cerr << "Unknown argument: " << arg << '\n';
                 return 1;
             }
+        }
+
+        if (!experiments_dir.empty()) {
+            robot::run_all_experiments(experiments_dir, "data/priority_cases");
+            return 0;
         }
 
         robot::ProblemInstance inst = robot::load_csv(input_path);

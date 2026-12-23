@@ -30,6 +30,7 @@ add_library(robot_core STATIC
     src/core/bitmask_dp.cpp
     src/core/heuristic.cpp
     src/core/metaheuristic.cpp
+    src/core/benchmark.cpp
 )
 target_include_directories(robot_core
     PUBLIC
@@ -109,6 +110,7 @@ if(ROBOT_BUILD_TESTS)
         tests/test_problem.cpp
         tests/test_solvers.cpp
         tests/test_metaheuristic.cpp
+        tests/test_benchmark.cpp
     )
     target_include_directories(robot_tests
         PRIVATE

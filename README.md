@@ -2,7 +2,7 @@
 
 > 依据：`数据结构大作业_2026修订版.pdf`（2026 年 11 月修订版）总体要求、题目 6 及界面要求。
 > 目标范围：**全部 3 项基本要求 + 全部 3 项提高要求 + SFML 3 / Dear ImGui 图形界面 + 可复现实验分析 + 文件夹内独立环境**。
-> 状态：**方案已定稿，Git 仓库已初始化**（开发过程不设截止时间约束，按模块依赖顺序推进）。
+> 状态：**阶段 1–5 已全部完成**（含基本 1–3、提高 1–3、GUI、Issue #1 修复、批量实验与高清图表分析报告）。
 
 ---
 
@@ -286,7 +286,13 @@ uv pip install --python .venv\Scripts\python.exe -r scripts/requirements.txt
 
 # 验证环境
 .venv\Scripts\python.exe scripts/check_env.py
+
+# 一键运行阶段 5 全部受控实验并生成 5 张 300 DPI 图表
+.\dist\robot_cli.exe --run-experiments results
+.venv\Scripts\python.exe scripts/plot_experiments.py
 ```
+
+完整实验报告与高清图表索引见 [docs/stage5_experiment_report.md](docs/stage5_experiment_report.md)。
 
 ### 已锁定 `third_party/` 版本
 
