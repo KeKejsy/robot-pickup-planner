@@ -6,12 +6,14 @@
 #include "core/solver_types.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <exception>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <numeric>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -70,11 +72,34 @@ void print_result_row(
     }
 }
 
-void export_convergence_csv(const std::string& path, const std::vector<robot::SolveResult>& results) {
+void export_convergence_csv(
+    const std::string& path,
+    const std::string& input_path,
+    const robot::ProblemInstance& inst,
+    const std::string& prio_str,
+    double threshold,
+    const robot::SAOptions& sa_opts,
+    const robot::GAOptions& ga_opts,
+    const std::vector<robot::SolveResult>& results
+) {
     std::ofstream ofs(path);
     if (!ofs.is_open()) {
         throw std::runtime_error("Failed to open convergence CSV for writing: " + path);
     }
+    ofs << "# input=" << input_path
+        << ", N=" << inst.points.size()
+        << ", W_base=" << inst.w_base
+        << ", priority_mode=" << prio_str
+        << ", threshold=" << threshold << '\n';
+    ofs << "# sa_seed=" << sa_opts.seed
+        << ", sa_iters=" << sa_opts.iterations
+        << ", sa_restarts=" << sa_opts.restarts
+        << ", sa_polish=" << (sa_opts.polish_best ? 1 : 0) << '\n';
+    ofs << "# ga_seed=" << ga_opts.seed
+        << ", ga_pop=" << ga_opts.population_size
+        << ", ga_gens=" << ga_opts.generations
+        << ", ga_ls_budget=" << ga_opts.local_search_budget
+        << ", ga_ls_prob=" << ga_opts.local_search_prob << '\n';
     ofs << "algorithm,iteration,elapsed_ms,current_energy,best_energy\n";
     ofs << std::fixed << std::setprecision(6);
     for (const auto& r : results) {
@@ -103,45 +128,53 @@ int main(int argc, char* argv[]) {
     robot::SAOptions sa_opts;
     robot::GAOptions ga_opts;
 
-    for (int i = 1; i < argc; ++i) {
-        const std::string arg = argv[i];
-        if ((arg == "--input" || arg == "-i") && i + 1 < argc) {
-            input_path = argv[++i];
-        } else if ((arg == "--solver" || arg == "-s") && i + 1 < argc) {
-            solver = argv[++i];
-        } else if ((arg == "--priority" || arg == "-p") && i + 1 < argc) {
-            prio_str = argv[++i];
-        } else if ((arg == "--threshold" || arg == "-t") && i + 1 < argc) {
-            threshold = std::stod(argv[++i]);
-        } else if (arg == "--w-base" && i + 1 < argc) {
-            override_wbase = true;
-            w_base_val = std::stod(argv[++i]);
-        } else if (arg == "--seed" && i + 1 < argc) {
-            const auto seed = static_cast<std::uint32_t>(std::stoul(argv[++i]));
-            sa_opts.seed = seed;
-            ga_opts.seed = seed;
-        } else if (arg == "--sa-iters" && i + 1 < argc) {
-            sa_opts.iterations = std::stoi(argv[++i]);
-        } else if (arg == "--sa-restarts" && i + 1 < argc) {
-            sa_opts.restarts = std::stoi(argv[++i]);
-        } else if (arg == "--ga-pop" && i + 1 < argc) {
-            ga_opts.population_size = std::stoi(argv[++i]);
-        } else if (arg == "--ga-gens" && i + 1 < argc) {
-            ga_opts.generations = std::stoi(argv[++i]);
-        } else if (arg == "--export-convergence" && i + 1 < argc) {
-            convergence_csv = argv[++i];
-        } else if (arg == "--print-route") {
-            show_route = true;
-        } else if (arg == "--help" || arg == "-h") {
-            print_usage();
-            return 0;
-        } else {
-            std::cerr << "Unknown argument: " << arg << '\n';
-            return 1;
-        }
-    }
-
     try {
+        for (int i = 1; i < argc; ++i) {
+            const std::string arg = argv[i];
+            if ((arg == "--input" || arg == "-i") && i + 1 < argc) {
+                input_path = argv[++i];
+            } else if ((arg == "--solver" || arg == "-s") && i + 1 < argc) {
+                solver = argv[++i];
+            } else if ((arg == "--priority" || arg == "-p") && i + 1 < argc) {
+                prio_str = argv[++i];
+            } else if ((arg == "--threshold" || arg == "-t") && i + 1 < argc) {
+                threshold = std::stod(argv[++i]);
+                if (!std::isfinite(threshold)) {
+                    throw std::invalid_argument("Invalid --threshold value: must be finite.");
+                }
+            } else if (arg == "--w-base" && i + 1 < argc) {
+                override_wbase = true;
+                w_base_val = std::stod(argv[++i]);
+                if (!std::isfinite(w_base_val) || w_base_val < 0.0) {
+                    throw std::invalid_argument(
+                        "Invalid --w-base value: must be a finite non-negative number."
+                    );
+                }
+            } else if (arg == "--seed" && i + 1 < argc) {
+                const auto seed = static_cast<std::uint32_t>(std::stoul(argv[++i]));
+                sa_opts.seed = seed;
+                ga_opts.seed = seed;
+            } else if (arg == "--sa-iters" && i + 1 < argc) {
+                sa_opts.iterations = std::stoi(argv[++i]);
+            } else if (arg == "--sa-restarts" && i + 1 < argc) {
+                sa_opts.restarts = std::stoi(argv[++i]);
+            } else if (arg == "--ga-pop" && i + 1 < argc) {
+                ga_opts.population_size = std::stoi(argv[++i]);
+            } else if (arg == "--ga-gens" && i + 1 < argc) {
+                ga_opts.generations = std::stoi(argv[++i]);
+            } else if (arg == "--export-convergence" && i + 1 < argc) {
+                convergence_csv = argv[++i];
+            } else if (arg == "--print-route") {
+                show_route = true;
+            } else if (arg == "--help" || arg == "-h") {
+                print_usage();
+                return 0;
+            } else {
+                std::cerr << "Unknown argument: " << arg << '\n';
+                return 1;
+            }
+        }
+
         robot::ProblemInstance inst = robot::load_csv(input_path);
         if (override_wbase) {
             inst.w_base = w_base_val;
@@ -273,7 +306,9 @@ int main(int argc, char* argv[]) {
         }
 
         if (!convergence_csv.empty()) {
-            export_convergence_csv(convergence_csv, results);
+            export_convergence_csv(
+                convergence_csv, input_path, inst, prio_str, threshold, sa_opts, ga_opts, results
+            );
             std::cout << "Exported convergence log to: " << convergence_csv << '\n';
         }
         return 0;

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 #include <string>
 
@@ -498,14 +499,80 @@ void CanvasRenderer::render(
         }
     }
 
-    // 5b. Draw node labels in a separate pass above all circles
+    // 5b. Draw node labels in a separate pass with collision avoidance & subtle leader lines
     if (font != nullptr && opts.show_labels) {
+        auto rect_overlap_area = [](const sf::FloatRect& a, const sf::FloatRect& b) -> float {
+            const float x0 = std::max(a.position.x, b.position.x);
+            const float y0 = std::max(a.position.y, b.position.y);
+            const float x1 = std::min(a.position.x + a.size.x, b.position.x + b.size.x);
+            const float y1 = std::min(a.position.y + a.size.y, b.position.y + b.size.y);
+            if (x1 <= x0 || y1 <= y0) return 0.0f;
+            return (x1 - x0) * (y1 - y0);
+        };
+
+        auto clamp_inside = [&](sf::Vector2f p, sf::Vector2f size) -> sf::Vector2f {
+            const float pad = 6.0f;
+            const float max_x = std::max(canvas.position.x + pad, canvas.position.x + canvas.size.x - size.x - pad);
+            const float max_y = std::max(canvas.position.y + pad, canvas.position.y + canvas.size.y - size.y - pad);
+            return {
+                std::clamp(p.x, canvas.position.x + pad, max_x),
+                std::clamp(p.y, canvas.position.y + pad, max_y),
+            };
+        };
+
+        // Pre-populate obstacles with all rendered point circles and the origin diamond.
+        std::vector<sf::FloatRect> circle_obstacles;
+        circle_obstacles.reserve(n + 1);
+        circle_obstacles.push_back({{origin_pos.x - 13.0f, origin_pos.y - 13.0f}, {26.0f, 26.0f}});
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto& p = inst.points[i];
+            const sf::Vector2f pos = camera.world_to_screen(p.x, p.y, canvas);
+            const double w_norm = (max_w > 1e-9) ? (p.weight / max_w) : 0.0;
+            const float r = base_min_r + static_cast<float>(w_norm) * (base_max_r - base_min_r);
+            const float pad = ((i < priority_flags.size()) && priority_flags[i]) ? 5.0f : 2.0f;
+            circle_obstacles.push_back({{pos.x - r - pad, pos.y - r - pad}, {(r + pad) * 2.0f, (r + pad) * 2.0f}});
+        }
+
+        // Order visible points so hovered/selected labels get priority, then outer/heavier points.
+        std::vector<std::size_t> label_order;
+        label_order.reserve(n);
         for (std::size_t i = 0; i < n; ++i) {
             const bool is_sel = (static_cast<int>(i) == opts.selected_index);
             const bool is_hov = (static_cast<int>(i) == opts.hovered_index);
-            if (!(n <= 40 || is_hov || is_sel)) {
-                continue;
+            if (n <= 40 || is_hov || is_sel) {
+                label_order.push_back(i);
             }
+        }
+        std::sort(label_order.begin(), label_order.end(), [&](std::size_t a, std::size_t b) {
+            const bool pa = (static_cast<int>(a) == opts.hovered_index || static_cast<int>(a) == opts.selected_index);
+            const bool pb = (static_cast<int>(b) == opts.hovered_index || static_cast<int>(b) == opts.selected_index);
+            if (pa != pb) return pa;
+            return inst.points[a].y > inst.points[b].y;
+        });
+
+        std::vector<sf::FloatRect> placed_labels;
+        placed_labels.reserve(label_order.size());
+        sf::VertexArray leader_lines(sf::PrimitiveType::Lines);
+
+        struct PlacedLabel {
+            sf::RectangleShape pill;
+            sf::Text text;
+        };
+        std::vector<PlacedLabel> draw_queue;
+        draw_queue.reserve(label_order.size());
+
+        const std::vector<sf::Vector2f> dirs = {
+            {1.0f, 0.0f},   // E (default)
+            {-1.0f, 0.0f},  // W
+            {0.0f, -1.0f},  // N
+            {0.0f, 1.0f},   // S
+            {0.85f, -0.75f},// NE
+            {0.85f, 0.75f}, // SE
+            {-0.85f, -0.75f}, // NW
+            {-0.85f, 0.75f},  // SW
+        };
+
+        for (std::size_t i : label_order) {
             const auto& p = inst.points[i];
             const sf::Vector2f pos = camera.world_to_screen(p.x, p.y, canvas);
             const double w_norm = (max_w > 1e-9) ? (p.weight / max_w) : 0.0;
@@ -517,14 +584,130 @@ void CanvasRenderer::render(
             if (is_prio) oss << " *";
             sf::Text lbl(*font, oss.str(), 12);
             lbl.setFillColor(is_prio ? sf::Color(253, 224, 71) : sf::Color(232, 238, 248));
-            lbl.setPosition({pos.x + r + 6.0f, pos.y - 8.0f});
-            const auto b = lbl.getGlobalBounds();
-            sf::RectangleShape pill({b.size.x + 6.0f, b.size.y + 4.0f});
-            pill.setPosition({b.position.x - 3.0f, b.position.y - 2.0f});
-            pill.setFillColor(sf::Color(15, 20, 28, 200));
-            window.draw(pill);
-            window.draw(lbl);
+            const auto lb = lbl.getLocalBounds();
+            const sf::Vector2f pill_sz{lb.size.x + 8.0f, lb.size.y + 6.0f};
+
+            float best_score = std::numeric_limits<float>::infinity();
+            sf::FloatRect best_rect({pos.x + r + 6.0f, pos.y - pill_sz.y * 0.5f}, pill_sz);
+            int best_tier = 0;
+
+            for (int tier = 0; tier < 3; ++tier) {
+                const float extra = (tier == 0) ? 7.0f : (tier == 1 ? 26.0f : 48.0f);
+                for (std::size_t d_idx = 0; d_idx < dirs.size(); ++d_idx) {
+                    const sf::Vector2f d = dirs[d_idx];
+                    // Anchor pill corner/edge smoothly along candidate direction.
+                    float px = pos.x + d.x * (r + extra);
+                    float py = pos.y + d.y * (r + extra) - pill_sz.y * 0.5f;
+                    if (d.x < -0.1f) {
+                        px -= pill_sz.x;
+                    } else if (std::abs(d.x) <= 0.1f) {
+                        px -= pill_sz.x * 0.5f;
+                    }
+                    if (d.y < -0.5f) {
+                        py = pos.y + d.y * (r + extra) - pill_sz.y;
+                    } else if (d.y > 0.5f) {
+                        py = pos.y + d.y * (r + extra);
+                    }
+
+                    const sf::Vector2f clamped = clamp_inside({px, py}, pill_sz);
+                    const sf::FloatRect cand(clamped, pill_sz);
+
+                    float score = 0.0f;
+                    // Penalize overlap with circles heavily and with other labels strongly.
+                    for (const auto& obs : circle_obstacles) {
+                        score += rect_overlap_area(cand, obs) * 4.0f;
+                    }
+                    for (const auto& pl : placed_labels) {
+                        score += rect_overlap_area(cand, pl) * 6.0f;
+                    }
+                    // Tiny preference for nearer tiers and default right-side placement.
+                    score += static_cast<float>(tier) * 18.0f + static_cast<float>(d_idx) * 0.6f;
+
+                    if (score < best_score) {
+                        best_score = score;
+                        best_rect = cand;
+                        best_tier = tier;
+                    }
+                    if (score < 1.0f) {
+                        break;
+                    }
+                }
+                if (best_score < 20.0f) {
+                    break;
+                }
+            }
+
+            placed_labels.push_back(best_rect);
+
+            // Draw a subtle leader line when the label is shifted away to avoid overlap.
+            if (best_tier > 0 || rect_overlap_area(best_rect, {{pos.x - r - 12.0f, pos.y - r - 12.0f}, {(r + 12.0f) * 2.0f, (r + 12.0f) * 2.0f}}) <= 0.0f) {
+                const sf::Vector2f box_center{
+                    best_rect.position.x + best_rect.size.x * 0.5f,
+                    best_rect.position.y + best_rect.size.y * 0.5f,
+                };
+                sf::Vector2f edge_pt{
+                    std::clamp(pos.x, best_rect.position.x, best_rect.position.x + best_rect.size.x),
+                    std::clamp(pos.y, best_rect.position.y, best_rect.position.y + best_rect.size.y),
+                };
+                if (std::hypot(edge_pt.x - pos.x, edge_pt.y - pos.y) > r + 4.0f) {
+                    const sf::Vector2f v = box_center - pos;
+                    const float vl = std::hypot(v.x, v.y);
+                    const sf::Vector2f rim = (vl > 1e-3f) ? (pos + v / vl * (r + 2.0f)) : pos;
+                    leader_lines.append({rim, sf::Color(148, 163, 184, 155)});
+                    leader_lines.append({edge_pt, sf::Color(148, 163, 184, 155)});
+                }
+            }
+
+            sf::RectangleShape pill(pill_sz);
+            pill.setPosition(best_rect.position);
+            pill.setFillColor(sf::Color(15, 20, 28, 215));
+            pill.setOutlineThickness(best_tier > 0 ? 0.8f : 0.0f);
+            pill.setOutlineColor(sf::Color(71, 85, 105, 180));
+            lbl.setPosition({
+                best_rect.position.x + 4.0f - lb.position.x,
+                best_rect.position.y + 3.0f - lb.position.y,
+            });
+            draw_queue.push_back({std::move(pill), std::move(lbl)});
         }
+
+        if (leader_lines.getVertexCount() > 0) {
+            window.draw(leader_lines);
+        }
+        for (const auto& item : draw_queue) {
+            window.draw(item.pill);
+            window.draw(item.text);
+        }
+    }
+
+    // 5c. Interactive hover detail tooltip (useful for dense clusters or when labels are hidden)
+    if (font != nullptr && opts.hovered_index >= 0 && static_cast<std::size_t>(opts.hovered_index) < n) {
+        const std::size_t hi = static_cast<std::size_t>(opts.hovered_index);
+        const auto& p = inst.points[hi];
+        const sf::Vector2f pos = camera.world_to_screen(p.x, p.y, canvas);
+        const bool is_prio = (hi < priority_flags.size()) && priority_flags[hi];
+        std::ostringstream toss;
+        toss << "点 #" << p.id << (is_prio ? " [优先]" : " [普通]") << '\n'
+             << "坐标: (" << std::fixed << std::setprecision(2) << p.x << ", " << p.y << ")\n"
+             << "重量: " << p.weight << " kg";
+        if (visit_order[hi] > 0) {
+            toss << "\n拾取序号: 第 " << visit_order[hi] << " / " << n << " 个";
+        }
+        sf::Text tip(*font, utf8_to_sf(toss.str()), 12);
+        tip.setFillColor(sf::Color(241, 245, 249));
+        const auto tb = tip.getLocalBounds();
+        const sf::Vector2f tsz{tb.size.x + 16.0f, tb.size.y + 12.0f};
+        float tx = pos.x + 16.0f;
+        float ty = pos.y - tsz.y - 10.0f;
+        if (tx + tsz.x > canvas.position.x + canvas.size.x - 8.0f) tx = pos.x - tsz.x - 16.0f;
+        if (ty < canvas.position.y + 8.0f) ty = pos.y + 16.0f;
+        sf::RectangleShape card(tsz);
+        card.setPosition({tx, ty});
+        card.setFillColor(sf::Color(15, 23, 42, 240));
+        card.setOutlineThickness(1.2f);
+        card.setOutlineColor(sf::Color(125, 211, 252));
+        tip.setPosition({tx + 8.0f - tb.position.x, ty + 6.0f - tb.position.y});
+        window.draw(card);
+        window.draw(tip);
     }
 
     // 6. Animated robot marker

@@ -5,7 +5,9 @@
 
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 TEST_CASE("compute_energy matches hand calculation and captures direction asymmetry") {
@@ -87,4 +89,25 @@ TEST_CASE("CSV save and load roundtrip preserves metadata and points") {
     CHECK(loaded.points[0].id == 1);
     CHECK(loaded.points[1].priority == true);
     CHECK(loaded.points[1].weight == doctest::Approx(8.5));
+}
+
+TEST_CASE("CSV load rejects duplicate point IDs with line number context") {
+    const std::filesystem::path tmp = std::filesystem::temp_directory_path() / "robot_dup_id_test.csv";
+    {
+        std::ofstream ofs(tmp);
+        ofs << "id,x,y,weight,priority\n"
+            << "1,1,1,1,0\n"
+            << "1,2,1,2,0\n";
+    }
+    bool threw_with_hint = false;
+    try {
+        (void)robot::load_csv(tmp.string());
+    } catch (const std::invalid_argument& ex) {
+        const std::string msg = ex.what();
+        threw_with_hint = (msg.find("duplicate") != std::string::npos) &&
+                          (msg.find("line 3") != std::string::npos) &&
+                          (msg.find("line 2") != std::string::npos);
+    }
+    std::filesystem::remove(tmp);
+    CHECK(threw_with_hint);
 }

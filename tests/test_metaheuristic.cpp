@@ -10,6 +10,7 @@
 #include <cmath>
 #include <numeric>
 #include <random>
+#include <string>
 #include <vector>
 
 namespace {
@@ -189,3 +190,30 @@ TEST_CASE("SA and Memetic GA do not regress vs MultiGreedy+2opt on N=200") {
     CHECK(sa_p.energy <= g2_p.energy + 1e-6);
     CHECK(ga_p.energy <= g2_p.energy + 1e-6);
 }
+
+#ifdef ROBOT_SOURCE_DIR
+TEST_CASE("Issue #1 regression: N=500 MemeticGA convergence log includes final polish") {
+    const std::string csv_path = std::string(ROBOT_SOURCE_DIR) + "/data/large_n200_500/random_n500_seed42.csv";
+    const auto inst = robot::load_csv(csv_path);
+
+    for (bool use_prio : {false, true}) {
+        robot::SolveOptions opts;
+        opts.use_priority = use_prio;
+        opts.priority_mode = robot::PriorityMode::Both;
+        opts.weight_threshold = 8.0;
+
+        robot::GAOptions ga_opts;
+        ga_opts.seed = 42;
+        ga_opts.population_size = 64;
+        ga_opts.generations = 150;
+        ga_opts.local_search_budget = 12;
+        ga_opts.memetic_local_search = true;
+
+        const auto ga = robot::solve_genetic_algorithm(inst, opts, ga_opts);
+        REQUIRE(!ga.convergence.empty());
+        CHECK(ga.convergence.back().best_energy == doctest::Approx(ga.energy).epsilon(1e-12));
+        CHECK(ga.convergence.back().best_energy <= ga.convergence.front().best_energy + 1e-6);
+        CHECK(ga.respects_priority);
+    }
+}
+#endif

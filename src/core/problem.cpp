@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace robot {
 namespace {
@@ -63,6 +65,28 @@ void strip_utf8_bom(std::string& line) {
         static_cast<unsigned char>(line[2]) == 0xBF) {
         line.erase(0, 3);
     }
+}
+
+std::ifstream open_ifstream_utf8_aware(const std::string& path) {
+    std::ifstream ifs(std::filesystem::path(std::u8string(
+        reinterpret_cast<const char8_t*>(path.data()),
+        reinterpret_cast<const char8_t*>(path.data() + path.size())
+    )));
+    if (ifs.is_open()) {
+        return ifs;
+    }
+    return std::ifstream(path);
+}
+
+std::ofstream open_ofstream_utf8_aware(const std::string& path) {
+    std::ofstream ofs(std::filesystem::path(std::u8string(
+        reinterpret_cast<const char8_t*>(path.data()),
+        reinterpret_cast<const char8_t*>(path.data() + path.size())
+    )));
+    if (ofs.is_open()) {
+        return ofs;
+    }
+    return std::ofstream(path);
 }
 
 } // namespace
@@ -161,7 +185,7 @@ bool satisfies_priority_constraint(
 }
 
 ProblemInstance load_csv(const std::string& path) {
-    std::ifstream ifs(path);
+    std::ifstream ifs = open_ifstream_utf8_aware(path);
     if (!ifs.is_open()) {
         throw std::runtime_error("Failed to open CSV file: " + path);
     }
@@ -170,6 +194,7 @@ ProblemInstance load_csv(const std::string& path) {
     std::string line;
     bool header_seen = false;
     std::size_t line_no = 0;
+    std::unordered_map<int, std::size_t> seen_ids;
 
     while (std::getline(ifs, line)) {
         ++line_no;
@@ -198,6 +223,13 @@ ProblemInstance load_csv(const std::string& path) {
 
         Point p;
         p.id = std::stoi(cols[0]);
+        const auto [id_it, id_inserted] = seen_ids.emplace(p.id, line_no);
+        if (!id_inserted) {
+            throw std::invalid_argument(
+                "CSV line " + std::to_string(line_no) + " has duplicate point id " +
+                std::to_string(p.id) + " (first seen on line " + std::to_string(id_it->second) + ")."
+            );
+        }
         p.x = std::stod(cols[1]);
         p.y = std::stod(cols[2]);
         p.weight = std::stod(cols[3]);
@@ -222,7 +254,7 @@ ProblemInstance load_csv(const std::string& path) {
 }
 
 void save_csv(const std::string& path, const ProblemInstance& inst) {
-    std::ofstream ofs(path);
+    std::ofstream ofs = open_ofstream_utf8_aware(path);
     if (!ofs.is_open()) {
         throw std::runtime_error("Failed to open CSV file for writing: " + path);
     }

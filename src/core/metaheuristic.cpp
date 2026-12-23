@@ -957,6 +957,21 @@ SolveResult solve_genetic_algorithm(
 
     res.route = std::move(best_route);
     res.energy = compute_energy(inst, res.route);
+    if (ga_opts.record_convergence) {
+        const double final_ms = elapsed_ms_since(t0);
+        const double tol = 1e-12 * (1.0 + std::abs(res.energy));
+        if (res.convergence.empty() ||
+            std::abs(res.convergence.back().best_energy - res.energy) > tol) {
+            res.convergence.push_back({
+                static_cast<std::uint64_t>(generations),
+                final_ms,
+                res.energy,
+                res.energy,
+            });
+        } else {
+            res.convergence.back().best_energy = res.energy;
+        }
+    }
     res.states_explored = total_evals;
     res.respects_priority = !opts.use_priority || satisfies_priority_constraint(res.route, flags);
     res.elapsed_ms = elapsed_ms_since(t0);

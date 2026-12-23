@@ -829,6 +829,7 @@ void RobotGuiApp::draw_side_panel(const sf::FloatRect& panel_rect, const sf::Flo
             }
 
             if (ImGui::CollapsingHeader("元启发式参数 (SA / GA)")) {
+                ImGui::TextDisabled("注: GUI 默认采用较快的交互参数，低于 CLI 基准默认值。");
                 ImGui::InputInt("SA 总迭代数", &sa_opts_.iterations, 10000);
                 ImGui::SliderInt("SA 重启次数", &sa_opts_.restarts, 1, 8);
                 int sa_seed = static_cast<int>(sa_opts_.seed);
@@ -952,6 +953,24 @@ void RobotGuiApp::draw_side_panel(const sf::FloatRect& panel_rect, const sf::Flo
                     try {
                         std::ofstream ofs(convergence_path_buf_);
                         if (!ofs.is_open()) throw std::runtime_error("无法写入文件");
+                        const char* pmode = (prio_mode_ui_ == 1) ? "manual"
+                            : (prio_mode_ui_ == 2) ? "threshold"
+                            : (prio_mode_ui_ == 3) ? "both" : "none";
+                        ofs << "# source=gui, input=" << csv_path_buf_
+                            << ", N=" << inst_.points.size()
+                            << ", W_base=" << inst_.w_base
+                            << ", priority_mode=" << pmode
+                            << ", threshold=" << weight_threshold_ << '\n';
+                        ofs << "# sa_seed=" << sa_opts_.seed
+                            << ", sa_iters=" << sa_opts_.iterations
+                            << ", sa_restarts=" << sa_opts_.restarts
+                            << ", sa_polish=" << (sa_opts_.polish_best ? 1 : 0) << '\n';
+                        ofs << "# ga_seed=" << ga_opts_.seed
+                            << ", ga_pop=" << ga_opts_.population_size
+                            << ", ga_gens=" << ga_opts_.generations
+                            << ", ga_ls=" << (ga_opts_.memetic_local_search ? 1 : 0)
+                            << ", ga_ls_budget=" << ga_opts_.local_search_budget
+                            << ", ga_ls_prob=" << ga_opts_.local_search_prob << '\n';
                         ofs << "algorithm,iteration,elapsed_ms,current_energy,best_energy\n";
                         ofs << std::fixed << std::setprecision(6);
                         for (const auto& e : solvers_) {

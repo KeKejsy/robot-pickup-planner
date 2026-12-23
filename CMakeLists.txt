@@ -114,6 +114,10 @@ if(ROBOT_BUILD_TESTS)
         PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/third_party/doctest"
     )
+    target_compile_definitions(robot_tests
+        PRIVATE
+            ROBOT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    )
     target_link_libraries(robot_tests
         PRIVATE
             robot_core
