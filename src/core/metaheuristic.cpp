@@ -491,12 +491,26 @@ void FastRouteState::apply_swap(int i, int j) {
 // Simulated Annealing (SA)
 // ---------------------------------------------------------------------------
 
+SAOptions effective_sa_options(SAOptions options) noexcept {
+    options.iterations = std::max(1, options.iterations);
+    options.restarts = std::clamp(options.restarts, 1, options.iterations);
+    return options;
+}
+
+GAOptions effective_ga_options(GAOptions options) noexcept {
+    options.population_size = std::max(8, options.population_size);
+    options.generations = std::max(1, options.generations);
+    options.local_search_budget = std::max(0, options.local_search_budget);
+    return options;
+}
+
 SolveResult solve_simulated_annealing(
     const ProblemInstance& inst,
     const SolveOptions& opts,
-    const SAOptions& sa_opts
+    const SAOptions& requested
 ) {
     const auto t0 = Clock::now();
+    const auto sa_opts = effective_sa_options(requested);
     const int n = static_cast<int>(inst.points.size());
 
     SolveResult res;
@@ -532,9 +546,9 @@ SolveResult solve_simulated_annealing(
     std::vector<int> global_best_route = seed_heur.route;
     double global_best_energy = seed_heur.energy;
 
-    const int restarts = std::max(1, sa_opts.restarts);
-    const int total_iters = std::max(1, sa_opts.iterations);
-    const int iters_per_restart = std::max(1, total_iters / restarts);
+    const int restarts = sa_opts.restarts;
+    const int total_iters = sa_opts.iterations;
+    const int iters_per_restart = total_iters / restarts;
 
     // Helper to sample a random valid move inside feasible priority segments.
     enum class MoveType { TwoOpt, Relocate, OrOpt, Swap };
@@ -731,9 +745,10 @@ SolveResult solve_simulated_annealing(
 SolveResult solve_genetic_algorithm(
     const ProblemInstance& inst,
     const SolveOptions& opts,
-    const GAOptions& ga_opts
+    const GAOptions& requested
 ) {
     const auto t0 = Clock::now();
+    const auto ga_opts = effective_ga_options(requested);
     const int n = static_cast<int>(inst.points.size());
 
     SolveResult res;
@@ -767,8 +782,8 @@ SolveResult solve_genetic_algorithm(
     std::mt19937 rng(ga_opts.seed);
     std::uniform_real_distribution<double> u01(0.0, 1.0);
 
-    const int pop_size = std::max(8, ga_opts.population_size);
-    const int generations = std::max(1, ga_opts.generations);
+    const int pop_size = ga_opts.population_size;
+    const int generations = ga_opts.generations;
     const int elite_count = std::clamp(ga_opts.elite_count, 1, pop_size / 2);
     const int tour_k = std::clamp(ga_opts.tournament_k, 2, pop_size);
 

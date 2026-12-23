@@ -1,4 +1,5 @@
 #include "core/benchmark.hpp"
+#include "core/convergence.hpp"
 #include "core/bitmask_dp.hpp"
 #include "core/exact_solver.hpp"
 #include "core/heuristic.hpp"
@@ -10,7 +11,6 @@
 #include <cmath>
 #include <cstdlib>
 #include <exception>
-#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <numeric>
@@ -36,6 +36,7 @@ void print_usage() {
         << "      --sa-restarts <int>         Number of SA restarts (default: 3)\n"
         << "      --ga-pop <int>              GA population size (default: 64)\n"
         << "      --ga-gens <int>             GA generations (default: 150)\n"
+        << "      --ga-ls-budget <int>        Local search passes per GA education (default: 12)\n"
         << "      --export-convergence <csv>  Export convergence curves of SA/GA to CSV\n"
         << "      --run-experiments <dir>     Run full Stage 5 controlled experiment suite into <dir>\n"
         << "      --print-route               Print full visited point IDs for each solver\n"
@@ -71,47 +72,6 @@ void print_result_row(
               << '\n';
     if (show_route) {
         std::cout << "    route: " << format_route_ids(inst, res.route) << '\n';
-    }
-}
-
-void export_convergence_csv(
-    const std::string& path,
-    const std::string& input_path,
-    const robot::ProblemInstance& inst,
-    const std::string& prio_str,
-    double threshold,
-    const robot::SAOptions& sa_opts,
-    const robot::GAOptions& ga_opts,
-    const std::vector<robot::SolveResult>& results
-) {
-    std::ofstream ofs(path);
-    if (!ofs.is_open()) {
-        throw std::runtime_error("Failed to open convergence CSV for writing: " + path);
-    }
-    ofs << "# input=" << input_path
-        << ", N=" << inst.points.size()
-        << ", W_base=" << inst.w_base
-        << ", priority_mode=" << prio_str
-        << ", threshold=" << threshold << '\n';
-    ofs << "# sa_seed=" << sa_opts.seed
-        << ", sa_iters=" << sa_opts.iterations
-        << ", sa_restarts=" << sa_opts.restarts
-        << ", sa_polish=" << (sa_opts.polish_best ? 1 : 0) << '\n';
-    ofs << "# ga_seed=" << ga_opts.seed
-        << ", ga_pop=" << ga_opts.population_size
-        << ", ga_gens=" << ga_opts.generations
-        << ", ga_ls_budget=" << ga_opts.local_search_budget
-        << ", ga_ls_prob=" << ga_opts.local_search_prob << '\n';
-    ofs << "algorithm,iteration,elapsed_ms,current_energy,best_energy\n";
-    ofs << std::fixed << std::setprecision(6);
-    for (const auto& r : results) {
-        for (const auto& pt : r.convergence) {
-            ofs << '"' << r.algorithm << "\","
-                << pt.iteration << ','
-                << pt.elapsed_ms << ','
-                << pt.current_energy << ','
-                << pt.best_energy << '\n';
-        }
     }
 }
 
@@ -165,6 +125,8 @@ int main(int argc, char* argv[]) {
                 ga_opts.population_size = std::stoi(argv[++i]);
             } else if (arg == "--ga-gens" && i + 1 < argc) {
                 ga_opts.generations = std::stoi(argv[++i]);
+            } else if (arg == "--ga-ls-budget" && i + 1 < argc) {
+                ga_opts.local_search_budget = std::stoi(argv[++i]);
             } else if (arg == "--export-convergence" && i + 1 < argc) {
                 convergence_csv = argv[++i];
             } else if (arg == "--run-experiments" && i + 1 < argc) {
@@ -229,6 +191,7 @@ int main(int argc, char* argv[]) {
         std::vector<robot::SolveResult> results;
         const int n = static_cast<int>(inst.points.size());
 
+        ga_opts.memetic_local_search = (solver != "ga_plain");
         auto run_one = [&](const std::string& name) {
             if (name == "brute") {
                 results.push_back(robot::solve_brute_force(inst, opts));
@@ -254,14 +217,8 @@ int main(int argc, char* argv[]) {
                 results.push_back(robot::solve_multi_greedy_2opt(inst, opts));
             } else if (name == "sa") {
                 results.push_back(robot::solve_simulated_annealing(inst, opts, sa_opts));
-            } else if (name == "ga") {
-                robot::GAOptions mem = ga_opts;
-                mem.memetic_local_search = true;
-                results.push_back(robot::solve_genetic_algorithm(inst, opts, mem));
-            } else if (name == "ga_plain") {
-                robot::GAOptions plain = ga_opts;
-                plain.memetic_local_search = false;
-                results.push_back(robot::solve_genetic_algorithm(inst, opts, plain));
+            } else if (name == "ga" || name == "ga_plain") {
+                results.push_back(robot::solve_genetic_algorithm(inst, opts, ga_opts));
             } else {
                 throw std::invalid_argument("Unknown solver: " + name);
             }
@@ -316,9 +273,12 @@ int main(int argc, char* argv[]) {
         }
 
         if (!convergence_csv.empty()) {
-            export_convergence_csv(
-                convergence_csv, input_path, inst, prio_str, threshold, sa_opts, ga_opts, results
-            );
+            std::vector<const robot::SolveResult*> curves;
+            for (const auto& result : results) {
+                if (!result.convergence.empty()) curves.push_back(&result);
+            }
+            const auto header = robot::convergence_header("cli", input_path, inst, opts, sa_opts, ga_opts);
+            robot::export_convergence_csv(convergence_csv, header, curves);
             std::cout << "Exported convergence log to: " << convergence_csv << '\n';
         }
         return 0;

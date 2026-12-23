@@ -1,6 +1,6 @@
 # 阶段 5 实验与分析报告素材（提高要求 1 / 2 / 3 实证汇总）
 
-> 本文档中全部数值均由 `.\dist\robot_cli.exe --run-experiments results` 导出原始 CSV，并经 `.venv\Scripts\python.exe scripts/plot_experiments.py` 汇总生成（统计结果见 `results/experiment_summary.json`）。所有随机过程统一使用 `std::mt19937` 与固定种子，可严格复现。
+> 本文档中全部数值均由 `.\dist\robot_cli.exe --run-experiments results` 导出原始 CSV，并经 `.venv\Scripts\python.exe scripts/plot_experiments.py` 汇总生成（统计结果见 `results/experiment_summary.json`）。随机过程使用固定种子和 `std::mt19937`。同一工具链下可对照能耗和路径，耗时随运行环境变化。C1 表中 seed 为算法种子，实例种子为 seed + 10 × N。
 
 ---
 
@@ -16,13 +16,13 @@
 
 | 产出文件 | 对应内容 |
 | --- | --- |
-| `results/exp_a_weight_order.csv` | 实验 A1：各算法重量–拾取顺序 Spearman 相关系数 `ρ`（`N=16`，3 种分布 × 2 档自重比 × 15 随机实例 = 150 组合×多算法） |
+| `results/exp_a_weight_order.csv` | 实验 A1：各算法重量–拾取顺序 Spearman 相关系数 `ρ`（`N=16`，3 种分布 × 2 档自重比 × 15 随机实例 = 90 个实例，每例运行 9 种算法，共 810 条记录） |
 | `results/exp_a_two_cluster_switch.csv` | 实验 A2：双簇几何下重物拾取时机临界切换（精确 DP，`N=10`） |
 | `results/exp_b_priority_penalty.csv` | 实验 B：优先点额外能耗 `ΔE%` 全因子扫描（`N=16` 精确 DP `1,800` 行 + `N=100` SA `180` 行） |
 | `results/exp_c_scaling.csv` | 实验 C1：`N = 6 ~ 500` 耗时、剪枝、误差与内存扩展性 |
 | `results/exp_c_convergence.csv` | 实验 C2：`N = 200 / 500` 下 `SA` / `MemeticGA` / `Plain GA` 收敛对比（含 `#` 参数元信息） |
 | `data/priority_cases/heavy_mid_cluster_demo.csv` | 双簇切换演示样例（可直接拖入 `robot_gui` 展示） |
-| `data/priority_cases/heavy_priority_n16_seed42.csv` | 偏态 `N=16` 前 3 重物优先演示样例 |
+| `data/priority_cases/heavy_priority_n16_seed562.csv` | 偏态分布下最重的 3 个物品优先，实例种子为 562，自重比为 0.2 |
 
 ---
 

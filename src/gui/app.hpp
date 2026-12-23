@@ -46,7 +46,7 @@ private:
     void init_solver_entries();
     void scan_csv_presets();
     void clear_results();
-    void recompute_route_energies();
+    void mark_scene_edited();
     void run_selected_solvers();
     void run_priority_penalty_compare();
     void generate_random_instance(const sf::FloatRect& canvas);
@@ -103,6 +103,8 @@ private:
     GAOptions ga_opts_;
 
     // Solver list & results
+    std::string scene_source_ = "<unsaved>";
+    std::string solved_header_;
     std::vector<SolverEntry> solvers_;
     int primary_result_idx_ = -1;
     double best_ref_energy_ = 0.0;

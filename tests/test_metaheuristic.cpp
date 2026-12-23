@@ -1,6 +1,7 @@
 #include "doctest.h"
 
 #include "core/bitmask_dp.hpp"
+#include "core/convergence.hpp"
 #include "core/heuristic.hpp"
 #include "core/metaheuristic.hpp"
 #include "core/problem.hpp"
@@ -217,3 +218,49 @@ TEST_CASE("Issue #1 regression: N=500 MemeticGA convergence log includes final p
     }
 }
 #endif
+
+TEST_CASE("SA respects small iteration budgets even when more restarts are requested") {
+    std::mt19937 rng(123);
+    const auto inst = make_inst(8, rng);
+    robot::SAOptions sa;
+    sa.restarts = 10;
+    for (int budget : {-1, 0, 2, 13}) {
+        sa.iterations = budget;
+        const auto effective = robot::effective_sa_options(sa);
+        const auto result = robot::solve_simulated_annealing(inst, {}, sa);
+        CHECK(effective.iterations == std::max(1, budget));
+        CHECK(effective.restarts == std::clamp(budget, 1, 10));
+        CHECK(result.states_explored == static_cast<std::uint64_t>(effective.iterations));
+        REQUIRE(!result.convergence.empty());
+        CHECK(result.convergence.back().iteration == result.states_explored);
+    }
+}
+
+TEST_CASE("Convergence metadata captures effective budgets and remains stable after edits") {
+    std::mt19937 rng(321);
+    auto inst = make_inst(8, rng, 15);
+    robot::SolveOptions opts{true, robot::PriorityMode::Both, 7.5};
+    robot::SAOptions sa;
+    sa.iterations = 2;
+    sa.restarts = 9;
+    robot::GAOptions ga;
+    ga.seed = 17;
+    ga.population_size = 1;
+    ga.generations = 0;
+    ga.local_search_budget = -1;
+    ga.memetic_local_search = false;
+    const auto result = robot::solve_genetic_algorithm(inst, opts, ga);
+    const auto header = robot::convergence_header("gui", "demo.csv", inst, opts, sa, ga);
+
+    inst.w_base = 20;
+    opts.use_priority = false;
+    ga.seed = 7;
+    sa.iterations = 100;
+
+    REQUIRE(!result.convergence.empty());
+    CHECK(result.convergence.back().iteration == 1);
+    CHECK(header.find("input=demo.csv, N=8, W_base=15, priority_mode=both, threshold=7.5") != std::string::npos);
+    CHECK(header.find("sa_iters=2, sa_restarts=2") != std::string::npos);
+    CHECK(header.find("ga_seed=17, ga_pop=8, ga_gens=1, ga_ls=0, ga_ls_budget=0") != std::string::npos);
+    CHECK(header != robot::convergence_header("gui", "demo.csv", inst, opts, sa, ga));
+}

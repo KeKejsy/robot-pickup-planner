@@ -268,8 +268,9 @@ void run_exp_b_priority_penalty(const std::string& out_dir, const std::string& d
                             d == WeightDistribution::Skewed && std::abs(ratio - 0.2) < 1e-9 &&
                             t == 0 && k == 3 && ptype == "heavy_top") {
                             ProblemInstance sc = p_inst;
-                            sc.description = "skewed_n16_top3_heavy_priority";
-                            save_csv(data_prio_dir + "/heavy_priority_n16_seed42.csv", sc);
+                            const std::string seed_str = std::to_string(seed);
+                            sc.description = "skewed_n16_top3_heavy_priority_seed" + seed_str;
+                            save_csv(data_prio_dir + "/heavy_priority_n16_seed" + seed_str + ".csv", sc);
                             saved_showcase = true;
                         }
 

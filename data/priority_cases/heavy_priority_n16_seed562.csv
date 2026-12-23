@@ -1,4 +1,4 @@
-# W_base=20.29, desc=skewed_n16_top3_heavy_priority
+# W_base=20.29, desc=skewed_n16_top3_heavy_priority_seed562
 id,x,y,weight,priority
 1,-15.44,-7.89,1.96,0
 2,-12.44,0.3,1.1,0

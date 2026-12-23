@@ -31,6 +31,7 @@ add_library(robot_core STATIC
     src/core/heuristic.cpp
     src/core/metaheuristic.cpp
     src/core/benchmark.cpp
+    src/core/convergence.cpp
 )
 target_include_directories(robot_core
     PUBLIC
@@ -128,6 +129,12 @@ if(ROBOT_BUILD_TESTS)
         target_compile_options(robot_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     add_test(NAME unit_tests COMMAND robot_tests)
+    add_test(NAME cli_convergence
+        COMMAND ${CMAKE_COMMAND}
+            "-DCLI=$<TARGET_FILE:robot_cli>"
+            "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/data/small_n10/sample_demo.csv"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_convergence.cmake"
+    )
 endif()
 
 # ---------------------------------------------------------------------------

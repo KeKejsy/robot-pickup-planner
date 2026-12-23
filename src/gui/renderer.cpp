@@ -442,11 +442,31 @@ void CanvasRenderer::render(
     const float base_min_r = (n <= 40) ? 7.0f : (n <= 150 ? 4.5f : 3.2f);
     const float base_max_r = (n <= 40) ? 16.0f : (n <= 150 ? 10.0f : 7.0f);
 
+    // Preserve true coordinates. Only shrink nearby markers in small, labeled scenes.
+    std::vector<sf::Vector2f> positions(n);
+    std::vector<float> radii(n);
     for (std::size_t i = 0; i < n; ++i) {
         const auto& p = inst.points[i];
-        const sf::Vector2f pos = camera.world_to_screen(p.x, p.y, canvas);
+        positions[i] = camera.world_to_screen(p.x, p.y, canvas);
+        radii[i] = base_min_r + static_cast<float>(p.weight / max_w) * (base_max_r - base_min_r);
+        if (n > 40) continue;
+        for (std::size_t j = 0; j < i; ++j) {
+            const float gap = (positions[i] - positions[j]).length();
+            const float limit = std::max(3.0f, (gap - 3.0f) * 0.5f);
+            radii[i] = std::min(radii[i], limit);
+            radii[j] = std::min(radii[j], limit);
+        }
+    }
+    const auto order_in_label = [&](std::size_t i) {
+        return n <= 40 && opts.show_labels && opts.show_order_badges && visit_order[i] > 0 &&
+               radii[i] < (visit_order[i] >= 10 ? 8.0f : 5.5f);
+    };
+
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto& p = inst.points[i];
+        const sf::Vector2f pos = positions[i];
         const double w_norm = (max_w > 1e-9) ? (p.weight / max_w) : 0.0;
-        const float r = base_min_r + static_cast<float>(w_norm) * (base_max_r - base_min_r);
+        const float r = radii[i];
         const bool is_prio = (i < priority_flags.size()) && priority_flags[i];
         const bool is_sel = (static_cast<int>(i) == opts.selected_index);
         const bool is_hov = (static_cast<int>(i) == opts.hovered_index);
@@ -486,7 +506,7 @@ void CanvasRenderer::render(
         window.draw(dot);
 
         // Pickup order number inside/centered on the dot
-        if (font != nullptr && opts.show_order_badges && visit_order[i] > 0 && n <= 80) {
+        if (font != nullptr && opts.show_order_badges && visit_order[i] > 0 && n <= 80 && !order_in_label(i)) {
             const std::string ord_s = std::to_string(visit_order[i]);
             sf::Text ord(*font, ord_s, (r >= 10.0f) ? 12u : 10u);
             ord.setFillColor(sf::Color(10, 15, 25));
@@ -525,10 +545,8 @@ void CanvasRenderer::render(
         circle_obstacles.reserve(n + 1);
         circle_obstacles.push_back({{origin_pos.x - 13.0f, origin_pos.y - 13.0f}, {26.0f, 26.0f}});
         for (std::size_t i = 0; i < n; ++i) {
-            const auto& p = inst.points[i];
-            const sf::Vector2f pos = camera.world_to_screen(p.x, p.y, canvas);
-            const double w_norm = (max_w > 1e-9) ? (p.weight / max_w) : 0.0;
-            const float r = base_min_r + static_cast<float>(w_norm) * (base_max_r - base_min_r);
+            const sf::Vector2f pos = positions[i];
+            const float r = radii[i];
             const float pad = ((i < priority_flags.size()) && priority_flags[i]) ? 5.0f : 2.0f;
             circle_obstacles.push_back({{pos.x - r - pad, pos.y - r - pad}, {(r + pad) * 2.0f, (r + pad) * 2.0f}});
         }
@@ -574,14 +592,14 @@ void CanvasRenderer::render(
 
         for (std::size_t i : label_order) {
             const auto& p = inst.points[i];
-            const sf::Vector2f pos = camera.world_to_screen(p.x, p.y, canvas);
-            const double w_norm = (max_w > 1e-9) ? (p.weight / max_w) : 0.0;
-            const float r = base_min_r + static_cast<float>(w_norm) * (base_max_r - base_min_r);
+            const sf::Vector2f pos = positions[i];
+            const float r = radii[i];
             const bool is_prio = (i < priority_flags.size()) && priority_flags[i];
 
             std::ostringstream oss;
             oss << '#' << p.id << " (" << std::fixed << std::setprecision(1) << p.weight << "kg)";
             if (is_prio) oss << " *";
+            if (order_in_label(i)) oss << " [" << visit_order[i] << "]";
             sf::Text lbl(*font, oss.str(), 12);
             lbl.setFillColor(is_prio ? sf::Color(253, 224, 71) : sf::Color(232, 238, 248));
             const auto lb = lbl.getLocalBounds();

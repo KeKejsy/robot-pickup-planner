@@ -32,6 +32,10 @@ struct GAOptions {
     bool record_convergence = true;
 };
 
+// Apply the same budget limits to direct solver calls and exported settings.
+SAOptions effective_sa_options(SAOptions options) noexcept;
+GAOptions effective_ga_options(GAOptions options) noexcept;
+
 // Fast prefix-sum route state enabling exact O(1) delta evaluation for
 // 2-opt reversals, Relocate/Or-opt block moves, and pairwise Swaps.
 // Exposed so unit tests can directly verify every O(1) delta formula against compute_energy().

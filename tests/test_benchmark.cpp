@@ -39,3 +39,31 @@ TEST_CASE("generate_benchmark_instance is deterministic with unique IDs and vali
     CHECK(ids.size() == 25);
     CHECK(a.w_base == doctest::Approx(0.5 * sum_w).epsilon(1e-2));
 }
+
+#ifdef ROBOT_SOURCE_DIR
+TEST_CASE("Top-three priority example can be regenerated from its published seed") {
+    const auto sample = robot::load_csv(
+        std::string(ROBOT_SOURCE_DIR) + "/data/priority_cases/heavy_priority_n16_seed562.csv"
+    );
+    const auto expected = robot::generate_benchmark_instance(
+        16, robot::WeightDistribution::Skewed, 0.2, 20.0, 562
+    );
+    REQUIRE(sample.points.size() == expected.points.size());
+    CHECK(sample.w_base == doctest::Approx(expected.w_base));
+    int priority_count = 0;
+    for (std::size_t i = 0; i < sample.points.size(); ++i) {
+        const auto& point = sample.points[i];
+        CHECK(point.id == expected.points[i].id);
+        CHECK(point.x == doctest::Approx(expected.points[i].x));
+        CHECK(point.y == doctest::Approx(expected.points[i].y));
+        CHECK(point.weight == doctest::Approx(expected.points[i].weight));
+        if (point.priority) {
+            ++priority_count;
+            for (const auto& other : sample.points) {
+                if (!other.priority) CHECK(point.weight >= other.weight);
+            }
+        }
+    }
+    CHECK(priority_count == 3);
+}
+#endif

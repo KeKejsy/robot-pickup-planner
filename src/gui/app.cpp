@@ -1,6 +1,8 @@
 #include "gui/app.hpp"
 
 #include "core/bitmask_dp.hpp"
+#include "core/benchmark.hpp"
+#include "core/convergence.hpp"
 #include "core/exact_solver.hpp"
 #include "core/heuristic.hpp"
 
@@ -11,7 +13,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
+#include <format>
 #include <iomanip>
 #include <numeric>
 #include <random>
@@ -20,55 +22,6 @@
 
 namespace robot::gui {
 namespace {
-
-std::vector<double> compute_ranks(const std::vector<double>& vals) {
-    const std::size_t n = vals.size();
-    std::vector<std::size_t> order(n);
-    std::iota(order.begin(), order.end(), 0);
-    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
-        return vals[a] < vals[b];
-    });
-    std::vector<double> ranks(n, 0.0);
-    std::size_t i = 0;
-    while (i < n) {
-        std::size_t j = i;
-        while (j + 1 < n && std::abs(vals[order[j + 1]] - vals[order[i]]) <= 1e-12) {
-            ++j;
-        }
-        const double avg_rank = 0.5 * static_cast<double>(i + j) + 1.0;
-        for (std::size_t k = i; k <= j; ++k) {
-            ranks[order[k]] = avg_rank;
-        }
-        i = j + 1;
-    }
-    return ranks;
-}
-
-double compute_spearman_weight_order(const ProblemInstance& inst, const std::vector<int>& route) {
-    const std::size_t n = route.size();
-    if (n < 2) {
-        return 0.0;
-    }
-    std::vector<double> weights(n);
-    std::vector<double> orders(n);
-    for (std::size_t k = 0; k < n; ++k) {
-        weights[k] = inst.points[static_cast<std::size_t>(route[k])].weight;
-        orders[k] = static_cast<double>(k + 1);
-    }
-    const std::vector<double> rw = compute_ranks(weights);
-    const std::vector<double> ro = compute_ranks(orders);
-    const double mean = 0.5 * static_cast<double>(n + 1);
-    double num = 0.0, dw = 0.0, do_sum = 0.0;
-    for (std::size_t k = 0; k < n; ++k) {
-        const double a = rw[k] - mean;
-        const double b = ro[k] - mean;
-        num += a * b;
-        dw += a * a;
-        do_sum += b * b;
-    }
-    const double denom = std::sqrt(dw * do_sum);
-    return (denom > 1e-12) ? (num / denom) : 0.0;
-}
 
 void copy_to_buf(char* dst, std::size_t cap, const std::string& s) {
     std::snprintf(dst, cap, "%s", s.c_str());
@@ -142,6 +95,7 @@ void RobotGuiApp::load_initial_file(const std::string& path) {
     try {
         inst_ = load_csv(path);
         clear_results();
+        scene_source_ = path;
         selected_idx_ = -1;
         needs_fit_ = true;
         render_opts_.show_labels = (inst_.points.size() <= 40);
@@ -150,7 +104,7 @@ void RobotGuiApp::load_initial_file(const std::string& path) {
     } catch (const std::exception& ex) {
         inst_.w_base = 10.0;
         inst_.points.clear();
-        clear_results();
+        mark_scene_edited();
         status_msg_ = std::string("加载失败: ") + ex.what();
     }
 }
@@ -179,6 +133,7 @@ void RobotGuiApp::run_default_demo_solve() {
 }
 
 void RobotGuiApp::clear_results() {
+    solved_header_.clear();
     for (auto& e : solvers_) {
         e.enabled = false;
         e.show_overlay = false;
@@ -193,27 +148,9 @@ void RobotGuiApp::clear_results() {
     anim_progress_ = 0.0;
 }
 
-void RobotGuiApp::recompute_route_energies() {
-    const std::size_t n = inst_.points.size();
-    bool has_exact = false;
-    best_ref_energy_ = 0.0;
-    bool has_any = false;
-    for (auto& e : solvers_) {
-        if (!e.enabled || e.result.route.size() != n) {
-            e.enabled = false;
-            continue;
-        }
-        e.result.energy = compute_energy(inst_, e.result.route);
-        if (e.result.is_exact) has_exact = true;
-    }
-    for (const auto& e : solvers_) {
-        if (!e.enabled) continue;
-        if (has_exact && !e.result.is_exact) continue;
-        if (!has_any || e.result.energy < best_ref_energy_) {
-            best_ref_energy_ = e.result.energy;
-            has_any = true;
-        }
-    }
+void RobotGuiApp::mark_scene_edited() {
+    scene_source_ = "<unsaved>";
+    clear_results();
 }
 
 SolveOptions RobotGuiApp::current_solve_options() const noexcept {
@@ -257,6 +194,7 @@ void RobotGuiApp::run_selected_solvers() {
     const int n = static_cast<int>(inst_.points.size());
     const int p = static_cast<int>(std::count(flags.begin(), flags.end(), true));
 
+    solved_header_ = convergence_header("gui", scene_source_, inst_, opts, sa_opts_, ga_opts_);
     int ran = 0;
     int skipped = 0;
     std::string last_err;
@@ -439,6 +377,10 @@ void RobotGuiApp::generate_random_instance(const sf::FloatRect& canvas) {
     inst_ = std::move(next);
     selected_idx_ = -1;
     clear_results();
+    scene_source_ = std::format(
+        "<generated>, scene_seed={}, coord_range={}, weight_dist={}, spatial_dist={}, priority_ratio={}",
+        gen_seed_, gen_coord_range_, gen_weight_dist_, gen_spatial_dist_, gen_prio_ratio_
+    );
     camera_.fit_to_instance(inst_, canvas);
     render_opts_.show_labels = (inst_.points.size() <= 40);
     render_opts_.show_order_badges = (inst_.points.size() <= 60);
@@ -461,7 +403,7 @@ void RobotGuiApp::add_point_at(double wx, double wy) {
     p.priority = new_point_priority_;
     inst_.points.push_back(p);
     selected_idx_ = static_cast<int>(inst_.points.size()) - 1;
-    clear_results();
+    mark_scene_edited();
     status_msg_ = "已添加点 #" + std::to_string(p.id);
 }
 
@@ -474,7 +416,7 @@ void RobotGuiApp::delete_point(int idx) {
     selected_idx_ = -1;
     hovered_idx_ = -1;
     dragging_idx_ = -1;
-    clear_results();
+    mark_scene_edited();
     status_msg_ = "已删除点 #" + std::to_string(id);
 }
 
@@ -545,7 +487,7 @@ void RobotGuiApp::handle_event(const sf::Event& event, const sf::FloatRect& canv
                 auto& p = inst_.points[static_cast<std::size_t>(hit)];
                 p.priority = !p.priority;
                 if (prio_mode_ui_ == 0) prio_mode_ui_ = 1;
-                clear_results();
+                mark_scene_edited();
                 status_msg_ = "已切换点 #" + std::to_string(p.id) + " 优先标记";
             }
         }
@@ -559,7 +501,7 @@ void RobotGuiApp::handle_event(const sf::Event& event, const sf::FloatRect& canv
         if (mr->button == sf::Mouse::Button::Left) {
             panning_ = false;
             if (dragging_idx_ >= 0 && moved_while_drag_) {
-                clear_results();
+                mark_scene_edited();
                 status_msg_ = "已移动点位，请重新求解。";
             }
             dragging_idx_ = -1;
@@ -697,6 +639,7 @@ void RobotGuiApp::draw_side_panel(const sf::FloatRect& panel_rect, const sf::Flo
             if (ImGui::Button("保存 CSV")) {
                 try {
                     save_csv(csv_path_buf_, inst_);
+                    scene_source_ = csv_path_buf_;
                     status_msg_ = std::string("已保存至: ") + csv_path_buf_;
                     scan_csv_presets();
                 } catch (const std::exception& ex) {
@@ -707,7 +650,7 @@ void RobotGuiApp::draw_side_panel(const sf::FloatRect& panel_rect, const sf::Flo
             if (ImGui::Button("清空点集")) {
                 inst_.points.clear();
                 selected_idx_ = -1;
-                clear_results();
+                mark_scene_edited();
                 status_msg_ = "已清空全部点。";
             }
 
@@ -715,24 +658,20 @@ void RobotGuiApp::draw_side_panel(const sf::FloatRect& panel_rect, const sf::Flo
             float wb = static_cast<float>(inst_.w_base);
             if (ImGui::InputFloat("自重 W_base (kg)", &wb, 1.0f, 5.0f, "%.2f")) {
                 inst_.w_base = std::max(0.0, static_cast<double>(wb));
-                recompute_route_energies();
+                mark_scene_edited();
+                status_msg_ = "机器人自重已变化，请重新求解。";
             }
 
             ImGui::Separator();
             ImGui::TextUnformatted("优先点约束");
             const char* prio_modes[] = {"禁用约束", "仅手动标记", "仅重量阈值 w0", "手动 + 阈值并集"};
-            if (ImGui::Combo("约束模式", &prio_mode_ui_, prio_modes, 4)) {
-                // Re-eval priority compliance flags visually on existing results.
-                const auto cur_flags = current_priority_flags();
-                for (auto& e : solvers_) {
-                    if (e.enabled) {
-                        e.result.respects_priority = (prio_mode_ui_ == 0) ||
-                            satisfies_priority_constraint(e.result.route, cur_flags);
-                    }
-                }
-            }
+            bool constraints_changed = ImGui::Combo("约束模式", &prio_mode_ui_, prio_modes, 4);
             if (prio_mode_ui_ == 2 || prio_mode_ui_ == 3) {
-                ImGui::SliderFloat("重量阈值 w0 (kg)", &weight_threshold_, 0.0f, 30.0f, "%.2f");
+                constraints_changed |= ImGui::SliderFloat("重量阈值 w0 (kg)", &weight_threshold_, 0.0f, 30.0f, "%.2f");
+            }
+            if (constraints_changed) {
+                clear_results();
+                status_msg_ = "优先点约束已变化，请重新求解。";
             }
             ImGui::InputInt("Top-K 最重", &top_k_heavy_);
             top_k_heavy_ = std::clamp(top_k_heavy_, 1, std::max(1, n));
@@ -748,13 +687,13 @@ void RobotGuiApp::draw_side_panel(const sf::FloatRect& panel_rect, const sf::Flo
                     inst_.points[static_cast<std::size_t>(order[static_cast<std::size_t>(k)])].priority = true;
                 }
                 if (prio_mode_ui_ == 0) prio_mode_ui_ = 1;
-                clear_results();
+                mark_scene_edited();
                 status_msg_ = "已将最重 " + std::to_string(std::min(top_k_heavy_, n)) + " 个点标记为优先。";
             }
             ImGui::SameLine();
             if (ImGui::Button("清除手动优先")) {
                 for (auto& pt : inst_.points) pt.priority = false;
-                clear_results();
+                mark_scene_edited();
                 status_msg_ = "已清除手动优先标记。";
             }
 
@@ -797,7 +736,7 @@ void RobotGuiApp::draw_side_panel(const sf::FloatRect& panel_rect, const sf::Flo
                     pt.y = fy;
                     pt.weight = std::max(0.0f, fw);
                     pt.priority = fp;
-                    clear_results();
+                    mark_scene_edited();
                 }
                 if (ImGui::Button("删除该点")) {
                     delete_point(selected_idx_);
@@ -831,13 +770,19 @@ void RobotGuiApp::draw_side_panel(const sf::FloatRect& panel_rect, const sf::Flo
             if (ImGui::CollapsingHeader("元启发式参数 (SA / GA)")) {
                 ImGui::TextDisabled("注: GUI 默认采用较快的交互参数，低于 CLI 基准默认值。");
                 ImGui::InputInt("SA 总迭代数", &sa_opts_.iterations, 10000);
-                ImGui::SliderInt("SA 重启次数", &sa_opts_.restarts, 1, 8);
+                sa_opts_.iterations = std::max(1, sa_opts_.iterations);
+                const int max_restarts = std::min(8, sa_opts_.iterations);
+                sa_opts_.restarts = std::min(sa_opts_.restarts, max_restarts);
+                ImGui::SliderInt("SA 重启次数", &sa_opts_.restarts, 1, max_restarts);
                 int sa_seed = static_cast<int>(sa_opts_.seed);
                 if (ImGui::InputInt("SA 种子", &sa_seed)) sa_opts_.seed = static_cast<std::uint32_t>(std::max(0, sa_seed));
 
                 ImGui::SliderInt("GA 种群规模", &ga_opts_.population_size, 16, 128);
                 ImGui::SliderInt("GA 迭代代数", &ga_opts_.generations, 10, 300);
                 ImGui::Checkbox("启用 Memetic 局部搜索", &ga_opts_.memetic_local_search);
+                if (ga_opts_.memetic_local_search) {
+                    ImGui::SliderInt("GA 局部搜索轮数", &ga_opts_.local_search_budget, 0, 50);
+                }
                 int ga_seed = static_cast<int>(ga_opts_.seed);
                 if (ImGui::InputInt("GA 种子", &ga_seed)) ga_opts_.seed = static_cast<std::uint32_t>(std::max(0, ga_seed));
             }
@@ -948,38 +893,15 @@ void RobotGuiApp::draw_side_panel(const sf::FloatRect& panel_rect, const sf::Flo
                 }
             }
             if (any_conv) {
+                ImGui::TextDisabled("导出使用上次求解的参数，修改参数后请重新运行。");
                 ImGui::InputText("##conv_csv", convergence_path_buf_, sizeof(convergence_path_buf_));
                 if (ImGui::Button("导出收敛日志 CSV")) {
                     try {
-                        std::ofstream ofs(convergence_path_buf_);
-                        if (!ofs.is_open()) throw std::runtime_error("无法写入文件");
-                        const char* pmode = (prio_mode_ui_ == 1) ? "manual"
-                            : (prio_mode_ui_ == 2) ? "threshold"
-                            : (prio_mode_ui_ == 3) ? "both" : "none";
-                        ofs << "# source=gui, input=" << csv_path_buf_
-                            << ", N=" << inst_.points.size()
-                            << ", W_base=" << inst_.w_base
-                            << ", priority_mode=" << pmode
-                            << ", threshold=" << weight_threshold_ << '\n';
-                        ofs << "# sa_seed=" << sa_opts_.seed
-                            << ", sa_iters=" << sa_opts_.iterations
-                            << ", sa_restarts=" << sa_opts_.restarts
-                            << ", sa_polish=" << (sa_opts_.polish_best ? 1 : 0) << '\n';
-                        ofs << "# ga_seed=" << ga_opts_.seed
-                            << ", ga_pop=" << ga_opts_.population_size
-                            << ", ga_gens=" << ga_opts_.generations
-                            << ", ga_ls=" << (ga_opts_.memetic_local_search ? 1 : 0)
-                            << ", ga_ls_budget=" << ga_opts_.local_search_budget
-                            << ", ga_ls_prob=" << ga_opts_.local_search_prob << '\n';
-                        ofs << "algorithm,iteration,elapsed_ms,current_energy,best_energy\n";
-                        ofs << std::fixed << std::setprecision(6);
+                        std::vector<const SolveResult*> curves;
                         for (const auto& e : solvers_) {
-                            if (!e.enabled) continue;
-                            for (const auto& pt : e.result.convergence) {
-                                ofs << '"' << e.result.algorithm << "\"," << pt.iteration << ','
-                                    << pt.elapsed_ms << ',' << pt.current_energy << ',' << pt.best_energy << '\n';
-                            }
+                            if (e.enabled && !e.result.convergence.empty()) curves.push_back(&e.result);
                         }
+                        export_convergence_csv(convergence_path_buf_, solved_header_, curves);
                         status_msg_ = std::string("收敛日志已导出: ") + convergence_path_buf_;
                     } catch (const std::exception& ex) {
                         status_msg_ = std::string("导出失败: ") + ex.what();
