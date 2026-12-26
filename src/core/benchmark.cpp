@@ -557,6 +557,17 @@ ProblemInstance generate_benchmark_instance(
     return inst;
 }
 
+ProblemInstance priority_variant(
+    const ProblemInstance& base, const std::string& type, int count, std::uint32_t ranking_seed
+) {
+    if (count < 0 || static_cast<std::size_t>(count) > base.points.size() ||
+        (type != "heavy_top" && type != "light_bottom" && type != "random")) {
+        throw std::invalid_argument("Invalid priority group or count");
+    }
+    std::mt19937 rng(ranking_seed);
+    return with_priority_flags(base, make_priority_mask(base, type, count, rng));
+}
+
 void run_all_experiments(const std::string& out_dir, const std::string& data_prio_dir) {
     std::cout << "[benchmark] Running Exp A1 (weight-order correlation)...\n";
     run_exp_a_weight_order(out_dir);

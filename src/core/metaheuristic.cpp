@@ -638,6 +638,7 @@ SolveResult solve_simulated_annealing(
         }
     };
 
+    if (sa_opts.record_improvements) maybe_log(global_best_energy, true);
     FastRouteState state;
     for (int r_idx = 0; r_idx < restarts; ++r_idx) {
         std::vector<int> start_route;
@@ -688,6 +689,7 @@ SolveResult solve_simulated_annealing(
             const SampledMove m = sample_move();
             const double delta = eval_delta(state, m);
 
+            bool improved = false;
             bool accept = (delta <= 0.0);
             if (!accept && temp > 1e-12) {
                 const double prob = std::exp(-delta / temp);
@@ -704,6 +706,7 @@ SolveResult solve_simulated_annealing(
                 if (state.energy < global_best_energy) {
                     global_best_energy = state.energy;
                     global_best_route = state.route;
+                    improved = true;
                 }
             }
 
@@ -712,7 +715,7 @@ SolveResult solve_simulated_annealing(
                 state.rebuild_from(0);
             }
 
-            maybe_log(state.energy, false);
+            maybe_log(state.energy, sa_opts.record_improvements && improved);
             temp *= alpha;
         }
 
@@ -723,6 +726,7 @@ SolveResult solve_simulated_annealing(
             if (exact_e < global_best_energy) {
                 global_best_energy = exact_e;
                 global_best_route = state.route;
+                if (sa_opts.record_improvements) maybe_log(exact_e, true);
             }
         }
     }

@@ -29,6 +29,11 @@ ProblemInstance generate_benchmark_instance(
     std::uint32_t seed
 );
 
+// Reuse one ranking (including one random permutation) for every prefix size.
+ProblemInstance priority_variant(
+    const ProblemInstance& base, const std::string& type, int count, std::uint32_t ranking_seed
+);
+
 // Runs the complete Stage 5 controlled experiment suite and writes CSV tables to out_dir:
 //   - exp_a_weight_order.csv        (weight-vs-order correlation across algorithms)
 //   - exp_a_two_cluster_switch.csv  (critical heavy-item tradeoff: early/mid vs last)

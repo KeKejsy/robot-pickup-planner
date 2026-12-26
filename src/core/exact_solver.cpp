@@ -46,6 +46,7 @@ struct BacktrackContext {
     double best_energy = std::numeric_limits<double>::infinity();
     std::uint64_t states_explored = 0;
     std::uint64_t states_pruned = 0;
+    bool pruning = true;
 
     // Admissible lower bound: sum of minimum outgoing edge costs over disjoint
     // remaining source vertices ({cur} U unvisited), each weighted by its minimum
@@ -94,9 +95,8 @@ struct BacktrackContext {
             return;
         }
 
-        const double lb = cur_energy + compute_lower_bound(cur, cur_carried);
         const double tol = 1e-10 * (1.0 + std::max(0.0, best_energy));
-        if (lb > best_energy + tol) {
+        if (pruning && cur_energy + compute_lower_bound(cur, cur_carried) > best_energy + tol) {
             ++states_pruned;
             return;
         }
@@ -123,7 +123,7 @@ struct BacktrackContext {
         for (const Candidate& cand : candidates) {
             const int u = cand.node;
             const double next_energy = cur_energy + cand.dist * cur_carried;
-            if (next_energy > best_energy + tol) {
+            if (pruning && next_energy > best_energy + tol) {
                 ++states_pruned;
                 continue;
             }
@@ -206,7 +206,8 @@ SolveResult solve_brute_force(const ProblemInstance& inst, const SolveOptions& o
 SolveResult solve_backtracking(
     const ProblemInstance& inst,
     const SolveOptions& opts,
-    bool warm_start
+    bool warm_start,
+    bool pruning
 ) {
     const auto t0 = Clock::now();
     const int n = static_cast<int>(inst.points.size());
@@ -218,6 +219,7 @@ SolveResult solve_backtracking(
 
     SolveResult res;
     res.algorithm = warm_start ? "Backtracking (warm)" : "Backtracking";
+    if (!pruning) res.algorithm += " (unpruned)";
     if (opts.use_priority) {
         res.algorithm += " (priority)";
     }
@@ -250,6 +252,7 @@ SolveResult solve_backtracking(
         std::numeric_limits<double>::infinity(),
         0,
         0,
+        pruning,
     };
 
     if (warm_start) {

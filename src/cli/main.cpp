@@ -1,4 +1,5 @@
 #include "core/benchmark.hpp"
+#include "core/comparisons.hpp"
 #include "core/convergence.hpp"
 #include "core/bitmask_dp.hpp"
 #include "core/exact_solver.hpp"
@@ -41,6 +42,7 @@ void print_usage() {
         << "      --ga-ls-budget <int>        GA local search passes (0..1000000, default: 12)\n"
         << "      --export-convergence <csv>  Export convergence curves of SA/GA to CSV\n"
         << "      --run-experiments <dir>     Run full Stage 5 controlled experiment suite into <dir>\n"
+        << "      --run-comparisons <dir>     Multi-seed, time, priority and ablation studies\n"
         << "      --print-route               Print full visited point IDs for each solver\n"
         << "  -h, --help                      Show this help\n";
 }
@@ -90,6 +92,7 @@ int main(int argc, char* argv[]) {
     bool show_route = false;
     std::string convergence_csv;
     std::string experiments_dir;
+    std::string comparisons_dir;
 
     robot::SAOptions sa_opts;
     robot::GAOptions ga_opts;
@@ -127,6 +130,10 @@ int main(int argc, char* argv[]) {
                 convergence_csv = argv[++i];
             } else if (arg == "--run-experiments" && i + 1 < argc) {
                 experiments_dir = argv[++i];
+                if (experiments_dir.empty()) throw std::invalid_argument("Empty --run-experiments path");
+            } else if (arg == "--run-comparisons" && i + 1 < argc) {
+                comparisons_dir = argv[++i];
+                if (comparisons_dir.empty()) throw std::invalid_argument("Empty --run-comparisons path");
             } else if (arg == "--print-route") {
                 show_route = true;
             } else if (arg == "--help" || arg == "-h") {
@@ -138,6 +145,11 @@ int main(int argc, char* argv[]) {
             }
         }
 
+        if (!comparisons_dir.empty()) {
+            if (!experiments_dir.empty()) throw std::invalid_argument("Choose one experiment suite");
+            robot::run_comparisons(comparisons_dir);
+            return 0;
+        }
         if (!experiments_dir.empty()) {
             robot::run_all_experiments(experiments_dir, "data/priority_cases");
             return 0;

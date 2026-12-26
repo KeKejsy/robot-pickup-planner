@@ -32,6 +32,7 @@ add_library(robot_core STATIC
     src/core/heuristic.cpp
     src/core/metaheuristic.cpp
     src/core/benchmark.cpp
+    src/core/comparisons.cpp
     src/core/convergence.cpp
 )
 target_include_directories(robot_core

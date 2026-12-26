@@ -16,6 +16,7 @@ struct SAOptions {
     double final_temp_ratio = 1e-4;   // T_end = T0 * final_temp_ratio
     bool polish_best = true;          // Apply bounded 2-opt + relocate polish at end of each restart
     bool record_convergence = true;
+    bool record_improvements = false; // Also timestamp the seed and every new best for time budgets.
 };
 
 struct GAOptions {
