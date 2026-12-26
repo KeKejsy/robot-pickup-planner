@@ -49,6 +49,9 @@ bool satisfies_priority_constraint(
     const std::vector<bool>& is_priority
 );
 
+// Reject scenes whose route costs could overflow the solver arithmetic.
+void validate_energy_range(const ProblemInstance& inst);
+
 // CSV I/O supporting optional `# W_base=..., desc=...` comment line
 // and header `id,x,y,weight,priority`.
 ProblemInstance load_csv(const std::string& path);

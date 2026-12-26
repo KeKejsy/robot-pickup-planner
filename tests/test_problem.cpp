@@ -111,3 +111,21 @@ TEST_CASE("CSV load rejects duplicate point IDs with line number context") {
     std::filesystem::remove(tmp);
     CHECK(threw_with_hint);
 }
+
+TEST_CASE("CSV rejects empty scenes, trailing garbage, bad headers and invalid numbers") {
+    const auto tmp = std::filesystem::temp_directory_path() / "robot_strict_fields.csv";
+    for (const auto* text : {
+        "", "id,x,y,weight\n", "id,y,x,weight\n1,0,1,2\n", "# W_base=15abc\n1,0,1,1\n",
+        "1,1e250,0,1e200", "1z,0,1,2", "1,4x,1,2", "1,0,nan,2", "1,0,1,inf", "1,0,1,2kg",
+        "1,0,1,-1", "1,0,1,2,0x", "1,0,1,2,2", "1,0,1,2,1,0", "1,0,1,2\n2,,1,3"
+    }) {
+        INFO(text);
+        std::ofstream(tmp) << text;
+        CHECK_THROWS_AS(robot::load_csv(tmp.string()), std::invalid_argument);
+    }
+    std::ofstream(tmp) << "# W_base=0\nid,x,y,weight\n1,-.5,+2,1e-3\n";
+    const auto scene = robot::load_csv(tmp.string());
+    REQUIRE(scene.points.size() == 1);
+    CHECK(scene.points[0].weight == doctest::Approx(0.001));
+    std::filesystem::remove(tmp);
+}

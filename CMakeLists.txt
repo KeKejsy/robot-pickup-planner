@@ -25,6 +25,7 @@ option(ROBOT_BUILD_TESTS "Build doctest unit tests" ON)
 # ---------------------------------------------------------------------------
 add_library(robot_core STATIC
     src/core/problem.cpp
+    src/core/resources.cpp
     src/core/solver_types.cpp
     src/core/exact_solver.cpp
     src/core/bitmask_dp.cpp

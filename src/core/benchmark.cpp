@@ -1,4 +1,5 @@
 #include "core/benchmark.hpp"
+#include "core/resources.hpp"
 
 #include "core/bitmask_dp.hpp"
 #include "core/exact_solver.hpp"
@@ -430,7 +431,7 @@ void run_exp_c_convergence(const std::string& out_dir) {
     };
 
     for (const auto& [n, path] : cases) {
-        const ProblemInstance inst = load_csv(path);
+        const ProblemInstance inst = load_csv(bundled_path(path));
         const SolveResult base = solve_multi_greedy_2opt(inst);
 
         SAOptions sa_opts;

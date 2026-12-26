@@ -1,4 +1,6 @@
 #include "gui/app.hpp"
+#include "core/input.hpp"
+#include "core/resources.hpp"
 #include "gui/renderer.hpp"
 
 #include <SFML/Graphics.hpp>
@@ -16,7 +18,7 @@
 namespace {
 
 std::optional<std::filesystem::path> find_cjk_font() {
-    const std::filesystem::path assets_dir("assets");
+    const auto assets_dir = robot::resource_root() / "assets";
     if (std::filesystem::exists(assets_dir) && std::filesystem::is_directory(assets_dir)) {
         for (const auto& entry : std::filesystem::directory_iterator(assets_dir)) {
             if (!entry.is_regular_file()) continue;
@@ -43,33 +45,41 @@ std::optional<std::filesystem::path> find_cjk_font() {
 
 } // namespace
 
-int main(int argc, char* argv[]) {
+int main(int argc, char* argv[]) try {
     int smoke_frames = 0;
     bool auto_solve = false;
     int initial_tab = -1;
     double initial_anim = -1.0;
-    std::string input_path = "data/small_n10/random_n10_seed42.csv";
+    std::string input_path;
     std::string screenshot_path;
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--smoke-frames" && i + 1 < argc) {
-            smoke_frames = std::max(1, std::atoi(argv[++i]));
+            smoke_frames = robot::parse_number<int>(argv[++i], arg, 1);
         } else if ((arg == "--input" || arg == "-i") && i + 1 < argc) {
             input_path = argv[++i];
+            if (input_path.empty()) throw std::invalid_argument("Empty --input path");
         } else if (arg == "--auto-solve") {
             auto_solve = true;
         } else if (arg == "--tab" && i + 1 < argc) {
-            initial_tab = std::atoi(argv[++i]);
+            initial_tab = robot::parse_number<int>(argv[++i], arg, 0, 2);
         } else if (arg == "--anim" && i + 1 < argc) {
-            initial_anim = std::atof(argv[++i]);
+            initial_anim = robot::parse_number<double>(argv[++i], arg, 0.0, 1.0);
         } else if (arg == "--screenshot" && i + 1 < argc) {
             screenshot_path = argv[++i];
+        } else {
+            throw std::invalid_argument("Unknown or incomplete argument: " + arg);
         }
     }
 
-    if (!std::filesystem::exists(input_path) && std::filesystem::exists("data/small_n10/sample_demo.csv")) {
-        input_path = "data/small_n10/sample_demo.csv";
+    if (input_path.empty()) {
+        input_path = robot::bundled_path("data/small_n10/random_n10_seed42.csv");
+        if (!std::filesystem::exists(robot::resource_root() / "data/small_n10/random_n10_seed42.csv")) {
+            input_path = robot::bundled_path("data/small_n10/sample_demo.csv");
+        }
+    } else {
+        input_path = robot::resolve_input(input_path);
     }
 
     sf::ContextSettings ctx;
@@ -111,8 +121,13 @@ int main(int argc, char* argv[]) {
 
     robot::gui::RobotGuiApp::apply_theme();
     robot::gui::RobotGuiApp app;
-    app.load_initial_file(input_path);
-    if (auto_solve) {
+    const bool loaded = app.load_initial_file(input_path);
+    if (!loaded && smoke_frames > 0) {
+        std::cerr << "[robot_gui] Failed to load " << input_path << '\n';
+        ImGui::SFML::Shutdown();
+        return 1;
+    }
+    if (auto_solve && loaded) {
         app.run_default_demo_solve();
     }
     if (initial_tab >= 0) {
@@ -176,4 +191,7 @@ int main(int argc, char* argv[]) {
 
     ImGui::SFML::Shutdown();
     return 0;
+} catch (const std::exception& ex) {
+    std::cerr << "[robot_gui] " << ex.what() << '\n';
+    return 1;
 }

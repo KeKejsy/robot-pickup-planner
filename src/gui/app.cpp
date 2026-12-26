@@ -5,6 +5,9 @@
 #include "core/convergence.hpp"
 #include "core/exact_solver.hpp"
 #include "core/heuristic.hpp"
+#include "core/resources.hpp"
+
+#include <limits>
 
 #include <imgui.h>
 
@@ -78,34 +81,44 @@ void RobotGuiApp::init_solver_entries() {
 
 void RobotGuiApp::scan_csv_presets() {
     csv_presets_.clear();
-    const std::filesystem::path data_root("data");
+    const auto data_root = resource_root() / "data";
     if (!std::filesystem::exists(data_root)) {
         return;
     }
     for (const auto& entry : std::filesystem::recursive_directory_iterator(data_root)) {
         if (entry.is_regular_file() && entry.path().extension() == ".csv") {
-            csv_presets_.push_back(entry.path().generic_string());
+            csv_presets_.push_back(entry.path().lexically_relative(resource_root()).generic_string());
         }
     }
     std::sort(csv_presets_.begin(), csv_presets_.end());
 }
 
-void RobotGuiApp::load_initial_file(const std::string& path) {
-    copy_to_buf(csv_path_buf_, sizeof(csv_path_buf_), path);
+bool RobotGuiApp::load_initial_file(const std::string& path) {
     try {
-        inst_ = load_csv(path);
+        // Parse and validate the entire file before touching the current scene or its results.
+        if (path.size() >= sizeof(csv_path_buf_)) throw std::invalid_argument("CSV path too long");
+        auto next = load_csv(path);
+        const double limit = std::numeric_limits<float>::max() / 4.0;
+        if (next.w_base > limit || std::any_of(next.points.begin(), next.points.end(), [limit](const Point& p) {
+                return std::abs(p.x) > limit || std::abs(p.y) > limit || p.weight > limit;
+            })) {
+            throw std::invalid_argument("Values exceed the GUI display range");
+        }
+        inst_ = std::move(next);
         clear_results();
         scene_source_ = path;
-        selected_idx_ = -1;
+        copy_to_buf(csv_path_buf_, sizeof(csv_path_buf_), path);
+        selected_preset_idx_ = -1;
+        selected_idx_ = hovered_idx_ = dragging_idx_ = -1;
+        moved_while_drag_ = false;
         needs_fit_ = true;
         render_opts_.show_labels = (inst_.points.size() <= 40);
         render_opts_.show_order_badges = (inst_.points.size() <= 60);
         status_msg_ = "已加载: " + path + " (N=" + std::to_string(inst_.points.size()) + ")";
+        return true;
     } catch (const std::exception& ex) {
-        inst_.w_base = 10.0;
-        inst_.points.clear();
-        mark_scene_edited();
-        status_msg_ = std::string("加载失败: ") + ex.what();
+        status_msg_ = std::string("加载失败，场景未更改: ") + ex.what();
+        return false;
     }
 }
 
@@ -391,7 +404,11 @@ void RobotGuiApp::generate_random_instance(const sf::FloatRect& canvas) {
 int RobotGuiApp::next_point_id() const noexcept {
     int mx = 0;
     for (const auto& p : inst_.points) mx = std::max(mx, p.id);
-    return mx + 1;
+    if (mx != std::numeric_limits<int>::max()) return mx + 1;
+    int id = 1;
+    while (std::any_of(inst_.points.begin(), inst_.points.end(),
+                       [id](const Point& p) { return p.id == id; })) ++id;
+    return id;
 }
 
 void RobotGuiApp::add_point_at(double wx, double wy) {
@@ -596,7 +613,7 @@ void RobotGuiApp::draw_side_panel(const sf::FloatRect& panel_rect, const sf::Flo
     );
 
     const auto flags = current_priority_flags();
-    const int n = static_cast<int>(inst_.points.size());
+    int n = static_cast<int>(inst_.points.size());
     const int p_cnt = static_cast<int>(std::count(flags.begin(), flags.end(), true));
     double total_w = 0.0;
     for (const auto& pt : inst_.points) total_w += pt.weight;
@@ -624,8 +641,9 @@ void RobotGuiApp::draw_side_panel(const sf::FloatRect& panel_rect, const sf::Flo
                     for (int i = 0; i < static_cast<int>(csv_presets_.size()); ++i) {
                         const bool is_sel = (selected_preset_idx_ == i);
                         if (ImGui::Selectable(csv_presets_[static_cast<std::size_t>(i)].c_str(), is_sel)) {
-                            selected_preset_idx_ = i;
-                            load_initial_file(csv_presets_[static_cast<std::size_t>(i)]);
+                            if (load_initial_file(bundled_path(csv_presets_[static_cast<std::size_t>(i)]))) {
+                                selected_preset_idx_ = i;
+                            }
                         }
                     }
                     ImGui::EndCombo();
@@ -656,7 +674,7 @@ void RobotGuiApp::draw_side_panel(const sf::FloatRect& panel_rect, const sf::Flo
 
             ImGui::Separator();
             float wb = static_cast<float>(inst_.w_base);
-            if (ImGui::InputFloat("自重 W_base (kg)", &wb, 1.0f, 5.0f, "%.2f")) {
+            if (ImGui::InputFloat("自重 W_base (kg)", &wb, 1.0f, 5.0f, "%.2f") && std::isfinite(wb)) {
                 inst_.w_base = std::max(0.0, static_cast<double>(wb));
                 mark_scene_edited();
                 status_msg_ = "机器人自重已变化，请重新求解。";
@@ -667,12 +685,13 @@ void RobotGuiApp::draw_side_panel(const sf::FloatRect& panel_rect, const sf::Flo
             const char* prio_modes[] = {"禁用约束", "仅手动标记", "仅重量阈值 w0", "手动 + 阈值并集"};
             bool constraints_changed = ImGui::Combo("约束模式", &prio_mode_ui_, prio_modes, 4);
             if (prio_mode_ui_ == 2 || prio_mode_ui_ == 3) {
-                constraints_changed |= ImGui::SliderFloat("重量阈值 w0 (kg)", &weight_threshold_, 0.0f, 30.0f, "%.2f");
+                constraints_changed |= ImGui::SliderFloat("重量阈值 w0 (kg)", &weight_threshold_, 0.0f, 30.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
             }
             if (constraints_changed) {
                 clear_results();
                 status_msg_ = "优先点约束已变化，请重新求解。";
             }
+            n = static_cast<int>(inst_.points.size());
             ImGui::InputInt("Top-K 最重", &top_k_heavy_);
             top_k_heavy_ = std::clamp(top_k_heavy_, 1, std::max(1, n));
             if (ImGui::Button("标最重K个为优先")) {
@@ -699,15 +718,17 @@ void RobotGuiApp::draw_side_panel(const sf::FloatRect& panel_rect, const sf::Flo
 
             ImGui::Separator();
             if (ImGui::CollapsingHeader("随机点集生成", ImGuiTreeNodeFlags_DefaultOpen)) {
-                ImGui::SliderInt("点数 N", &gen_n_, 3, 500);
+                ImGui::SliderInt("点数 N", &gen_n_, 3, 500, "%d", ImGuiSliderFlags_AlwaysClamp);
                 ImGui::InputFloat("生成 W_base", &gen_w_base_, 1.0f, 5.0f, "%.1f");
+                if (!std::isfinite(gen_w_base_)) gen_w_base_ = 0.0f;
                 ImGui::InputInt("随机种子", &gen_seed_);
-                ImGui::SliderFloat("坐标范围 ±", &gen_coord_range_, 5.0f, 100.0f, "%.0f");
+                gen_seed_ = std::max(0, gen_seed_);
+                ImGui::SliderFloat("坐标范围 ±", &gen_coord_range_, 5.0f, 100.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
                 const char* w_dists[] = {"均匀 [1,15]", "偏态 (80%轻+20%重)", "双峰分布"};
                 ImGui::Combo("重量分布", &gen_weight_dist_, w_dists, 3);
                 const char* s_dists[] = {"均匀随机", "重物靠近原点", "重物远离原点"};
                 ImGui::Combo("空间布局", &gen_spatial_dist_, s_dists, 3);
-                ImGui::SliderFloat("随机优先比例", &gen_prio_ratio_, 0.0f, 0.8f, "%.2f");
+                ImGui::SliderFloat("随机优先比例", &gen_prio_ratio_, 0.0f, 0.8f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                 if (ImGui::Button("生成新点集", {-1.0f, 0.0f})) {
                     generate_random_instance(canvas);
                 }
@@ -715,10 +736,10 @@ void RobotGuiApp::draw_side_panel(const sf::FloatRect& panel_rect, const sf::Flo
 
             ImGui::Separator();
             ImGui::TextUnformatted("鼠标加点默认值");
-            ImGui::SliderFloat("新点重量 (kg)", &new_point_weight_, 0.0f, 30.0f, "%.1f");
+            ImGui::SliderFloat("新点重量 (kg)", &new_point_weight_, 0.0f, 30.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
             ImGui::Checkbox("新点设为优先", &new_point_priority_);
 
-            if (selected_idx_ >= 0 && selected_idx_ < n) {
+            if (selected_idx_ >= 0 && static_cast<std::size_t>(selected_idx_) < inst_.points.size()) {
                 ImGui::Separator();
                 auto& pt = inst_.points[static_cast<std::size_t>(selected_idx_)];
                 ImGui::Text("编辑选中点 #%d", pt.id);
@@ -731,7 +752,7 @@ void RobotGuiApp::draw_side_panel(const sf::FloatRect& panel_rect, const sf::Flo
                 changed |= ImGui::InputFloat("Y", &fy, 0.5f, 2.0f, "%.2f");
                 changed |= ImGui::InputFloat("重量 (kg)", &fw, 0.5f, 2.0f, "%.2f");
                 changed |= ImGui::Checkbox("手动优先点", &fp);
-                if (changed) {
+                if (changed && std::isfinite(fx) && std::isfinite(fy) && std::isfinite(fw)) {
                     pt.x = fx;
                     pt.y = fy;
                     pt.weight = std::max(0.0f, fw);
@@ -770,18 +791,18 @@ void RobotGuiApp::draw_side_panel(const sf::FloatRect& panel_rect, const sf::Flo
             if (ImGui::CollapsingHeader("元启发式参数 (SA / GA)")) {
                 ImGui::TextDisabled("注: GUI 默认采用较快的交互参数，低于 CLI 基准默认值。");
                 ImGui::InputInt("SA 总迭代数", &sa_opts_.iterations, 10000);
-                sa_opts_.iterations = std::max(1, sa_opts_.iterations);
+                sa_opts_.iterations = std::clamp(sa_opts_.iterations, 1, 1000000000);
                 const int max_restarts = std::min(8, sa_opts_.iterations);
                 sa_opts_.restarts = std::min(sa_opts_.restarts, max_restarts);
-                ImGui::SliderInt("SA 重启次数", &sa_opts_.restarts, 1, max_restarts);
+                ImGui::SliderInt("SA 重启次数", &sa_opts_.restarts, 1, max_restarts, "%d", ImGuiSliderFlags_AlwaysClamp);
                 int sa_seed = static_cast<int>(sa_opts_.seed);
                 if (ImGui::InputInt("SA 种子", &sa_seed)) sa_opts_.seed = static_cast<std::uint32_t>(std::max(0, sa_seed));
 
-                ImGui::SliderInt("GA 种群规模", &ga_opts_.population_size, 16, 128);
-                ImGui::SliderInt("GA 迭代代数", &ga_opts_.generations, 10, 300);
+                ImGui::SliderInt("GA 种群规模", &ga_opts_.population_size, 16, 128, "%d", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::SliderInt("GA 迭代代数", &ga_opts_.generations, 10, 300, "%d", ImGuiSliderFlags_AlwaysClamp);
                 ImGui::Checkbox("启用 Memetic 局部搜索", &ga_opts_.memetic_local_search);
                 if (ga_opts_.memetic_local_search) {
-                    ImGui::SliderInt("GA 局部搜索轮数", &ga_opts_.local_search_budget, 0, 50);
+                    ImGui::SliderInt("GA 局部搜索轮数", &ga_opts_.local_search_budget, 0, 50, "%d", ImGuiSliderFlags_AlwaysClamp);
                 }
                 int ga_seed = static_cast<int>(ga_opts_.seed);
                 if (ImGui::InputInt("GA 种子", &ga_seed)) ga_opts_.seed = static_cast<std::uint32_t>(std::max(0, ga_seed));

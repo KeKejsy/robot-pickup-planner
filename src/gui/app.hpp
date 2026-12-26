@@ -27,7 +27,7 @@ class RobotGuiApp {
 public:
     RobotGuiApp();
 
-    void load_initial_file(const std::string& path);
+    bool load_initial_file(const std::string& path);
     void run_default_demo_solve();
     void handle_event(const sf::Event& event, const sf::FloatRect& canvas);
     void update(float dt, const sf::FloatRect& canvas);
@@ -74,7 +74,7 @@ private:
     bool moved_while_drag_ = false;
 
     // File & preset controls
-    char csv_path_buf_[260] = "data/small_n10/sample_demo.csv";
+    char csv_path_buf_[1024] = "data/small_n10/sample_demo.csv";
     char convergence_path_buf_[260] = "results/gui_convergence.csv";
     std::vector<std::string> csv_presets_;
     int selected_preset_idx_ = -1;

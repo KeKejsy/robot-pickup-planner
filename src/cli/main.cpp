@@ -5,6 +5,8 @@
 #include "core/heuristic.hpp"
 #include "core/metaheuristic.hpp"
 #include "core/problem.hpp"
+#include "core/input.hpp"
+#include "core/resources.hpp"
 #include "core/solver_types.hpp"
 
 #include <algorithm>
@@ -32,11 +34,11 @@ void print_usage() {
         << "  -t, --threshold <value>         Weight threshold w0 for threshold/both mode\n"
         << "      --w-base <value>            Override robot base weight W_base\n"
         << "      --seed <uint32>             Random seed for SA/GA (default: 42)\n"
-        << "      --sa-iters <int>            Total SA iterations (default: 120000)\n"
-        << "      --sa-restarts <int>         Number of SA restarts (default: 3)\n"
-        << "      --ga-pop <int>              GA population size (default: 64)\n"
-        << "      --ga-gens <int>             GA generations (default: 150)\n"
-        << "      --ga-ls-budget <int>        Local search passes per GA education (default: 12)\n"
+        << "      --sa-iters <int>            SA iterations (1..1000000000, default: 120000)\n"
+        << "      --sa-restarts <int>         SA restarts (1..1000000, default: 3)\n"
+        << "      --ga-pop <int>              GA population size (1..100000, minimum effective 8)\n"
+        << "      --ga-gens <int>             GA generations (1..1000000, default: 150)\n"
+        << "      --ga-ls-budget <int>        GA local search passes (0..1000000, default: 12)\n"
         << "      --export-convergence <csv>  Export convergence curves of SA/GA to CSV\n"
         << "      --run-experiments <dir>     Run full Stage 5 controlled experiment suite into <dir>\n"
         << "      --print-route               Print full visited point IDs for each solver\n"
@@ -78,7 +80,7 @@ void print_result_row(
 } // namespace
 
 int main(int argc, char* argv[]) {
-    std::string input_path = "data/small_n10/sample_demo.csv";
+    std::string input_path;
     std::string solver = "all";
     std::string prio_str = "none";
     double threshold = 0.0;
@@ -96,37 +98,30 @@ int main(int argc, char* argv[]) {
             const std::string arg = argv[i];
             if ((arg == "--input" || arg == "-i") && i + 1 < argc) {
                 input_path = argv[++i];
+                if (input_path.empty()) throw std::invalid_argument("Empty --input path");
             } else if ((arg == "--solver" || arg == "-s") && i + 1 < argc) {
                 solver = argv[++i];
             } else if ((arg == "--priority" || arg == "-p") && i + 1 < argc) {
                 prio_str = argv[++i];
             } else if ((arg == "--threshold" || arg == "-t") && i + 1 < argc) {
-                threshold = std::stod(argv[++i]);
-                if (!std::isfinite(threshold)) {
-                    throw std::invalid_argument("Invalid --threshold value: must be finite.");
-                }
+                threshold = robot::parse_number<double>(argv[++i], arg, 0.0);
             } else if (arg == "--w-base" && i + 1 < argc) {
                 override_wbase = true;
-                w_base_val = std::stod(argv[++i]);
-                if (!std::isfinite(w_base_val) || w_base_val < 0.0) {
-                    throw std::invalid_argument(
-                        "Invalid --w-base value: must be a finite non-negative number."
-                    );
-                }
+                w_base_val = robot::parse_number<double>(argv[++i], arg, 0.0);
             } else if (arg == "--seed" && i + 1 < argc) {
-                const auto seed = static_cast<std::uint32_t>(std::stoul(argv[++i]));
+                const auto seed = robot::parse_number<std::uint32_t>(argv[++i], arg);
                 sa_opts.seed = seed;
                 ga_opts.seed = seed;
             } else if (arg == "--sa-iters" && i + 1 < argc) {
-                sa_opts.iterations = std::stoi(argv[++i]);
+                sa_opts.iterations = robot::parse_number<int>(argv[++i], arg, 1, 1000000000);
             } else if (arg == "--sa-restarts" && i + 1 < argc) {
-                sa_opts.restarts = std::stoi(argv[++i]);
+                sa_opts.restarts = robot::parse_number<int>(argv[++i], arg, 1, 1000000);
             } else if (arg == "--ga-pop" && i + 1 < argc) {
-                ga_opts.population_size = std::stoi(argv[++i]);
+                ga_opts.population_size = robot::parse_number<int>(argv[++i], arg, 1, 100000);
             } else if (arg == "--ga-gens" && i + 1 < argc) {
-                ga_opts.generations = std::stoi(argv[++i]);
+                ga_opts.generations = robot::parse_number<int>(argv[++i], arg, 1, 1000000);
             } else if (arg == "--ga-ls-budget" && i + 1 < argc) {
-                ga_opts.local_search_budget = std::stoi(argv[++i]);
+                ga_opts.local_search_budget = robot::parse_number<int>(argv[++i], arg, 0, 1000000);
             } else if (arg == "--export-convergence" && i + 1 < argc) {
                 convergence_csv = argv[++i];
             } else if (arg == "--run-experiments" && i + 1 < argc) {
@@ -147,9 +142,12 @@ int main(int argc, char* argv[]) {
             return 0;
         }
 
+        input_path = input_path.empty() ? robot::bundled_path("data/small_n10/sample_demo.csv")
+                                        : robot::resolve_input(input_path);
         robot::ProblemInstance inst = robot::load_csv(input_path);
         if (override_wbase) {
             inst.w_base = w_base_val;
+            robot::validate_energy_range(inst);
         }
 
         robot::SolveOptions opts;

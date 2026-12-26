@@ -1,4 +1,5 @@
 #include "core/problem.hpp"
+#include "core/input.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -47,11 +48,7 @@ void parse_comment_metadata(const std::string& comment_body, ProblemInstance& in
         const std::string key = trim(part.substr(0, eq));
         const std::string val = trim(part.substr(eq + 1));
         if (key == "W_base" || key == "w_base") {
-            const double w = std::stod(val);
-            if (!std::isfinite(w) || w < 0.0) {
-                throw std::invalid_argument("Invalid W_base in CSV metadata: " + val);
-            }
-            inst.w_base = w;
+            inst.w_base = parse_number<double>(val, "CSV W_base", 0.0);
         } else if (key == "desc" || key == "description") {
             inst.description = val;
         }
@@ -184,6 +181,19 @@ bool satisfies_priority_constraint(
     return true;
 }
 
+void validate_energy_range(const ProblemInstance& inst) {
+    double max_radius = 0.0;
+    double load = inst.w_base;
+    for (const auto& point : inst.points) {
+        max_radius = std::max(max_radius, distance_from_origin(point));
+        load += point.weight;
+    }
+    const auto max_length = 2.0 * max_radius * static_cast<double>(inst.points.size());
+    if (!std::isfinite(max_length) || !std::isfinite(load) || !std::isfinite(max_length * load)) {
+        throw std::invalid_argument("Coordinates or loads exceed the energy calculation range.");
+    }
+}
+
 ProblemInstance load_csv(const std::string& path) {
     std::ifstream ifs = open_ifstream_utf8_aware(path);
     if (!ifs.is_open()) {
@@ -205,24 +215,31 @@ ProblemInstance load_csv(const std::string& path) {
         if (trimmed.empty()) {
             continue;
         }
+        const std::string where = "CSV line " + std::to_string(line_no);
         if (trimmed[0] == '#') {
-            parse_comment_metadata(trimmed.substr(1), inst);
+            try {
+                parse_comment_metadata(trimmed.substr(1), inst);
+            } catch (const std::invalid_argument& ex) {
+                throw std::invalid_argument(where + ": " + ex.what());
+            }
             continue;
         }
 
-        const std::vector<std::string> cols = split_csv_line(trimmed);
-        if (!header_seen && !cols.empty() && cols[0] == "id") {
+        const auto cols = split_csv_line(trimmed);
+        if (cols.size() != 4 && cols.size() != 5) {
+            throw std::invalid_argument(where + " must have 4 or 5 columns.");
+        }
+        if (!header_seen && inst.points.empty() && cols[0] == "id") {
+            if (cols[1] != "x" || cols[2] != "y" || cols[3] != "weight" ||
+                (cols.size() == 5 && cols[4] != "priority")) {
+                throw std::invalid_argument(where + " has an invalid header.");
+            }
             header_seen = true;
             continue;
         }
-        if (cols.size() < 4) {
-            throw std::invalid_argument(
-                "CSV line " + std::to_string(line_no) + " has fewer than 4 columns."
-            );
-        }
 
         Point p;
-        p.id = std::stoi(cols[0]);
+        p.id = parse_number<int>(cols[0], where + " id");
         const auto [id_it, id_inserted] = seen_ids.emplace(p.id, line_no);
         if (!id_inserted) {
             throw std::invalid_argument(
@@ -230,26 +247,18 @@ ProblemInstance load_csv(const std::string& path) {
                 std::to_string(p.id) + " (first seen on line " + std::to_string(id_it->second) + ")."
             );
         }
-        p.x = std::stod(cols[1]);
-        p.y = std::stod(cols[2]);
-        p.weight = std::stod(cols[3]);
-        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.weight) || p.weight < 0.0) {
-            throw std::invalid_argument(
-                "CSV line " + std::to_string(line_no) + " contains invalid coordinate or negative weight."
-            );
-        }
-        if (cols.size() >= 5 && !cols[4].empty()) {
-            const int flag = std::stoi(cols[4]);
-            if (flag != 0 && flag != 1) {
-                throw std::invalid_argument(
-                    "CSV line " + std::to_string(line_no) + " priority must be 0 or 1."
-                );
-            }
-            p.priority = (flag == 1);
+        p.x = parse_number<double>(cols[1], where + " x");
+        p.y = parse_number<double>(cols[2], where + " y");
+        p.weight = parse_number<double>(cols[3], where + " weight", 0.0);
+        if (cols.size() == 5 && !cols[4].empty()) {
+            p.priority = parse_number<int>(cols[4], where + " priority", 0, 1) == 1;
         }
         inst.points.push_back(p);
     }
+    if (ifs.bad()) throw std::runtime_error("Failed to read CSV file: " + path);
+    if (inst.points.empty()) throw std::invalid_argument("No points in CSV file: " + path);
 
+    validate_energy_range(inst);
     return inst;
 }
 
