@@ -394,23 +394,17 @@ void run_exp_c_scaling(const std::string& out_dir) {
             runs.push_back(solve_simulated_annealing(inst, {}, sa_opts));
             runs.push_back(solve_genetic_algorithm(inst, {}, ga_opts));
 
-            const bool has_exact = std::any_of(runs.begin(), runs.end(), [](const SolveResult& r) { return r.is_exact; });
-            double ref_e = runs.front().energy;
-            bool init_ref = false;
+            EnergyReference reference;
+            for (const auto& result : runs) reference.consider(result);
+            const double ref_e = reference.energy.value();
+            const bool has_exact = reference.exact;
             for (const auto& r : runs) {
-                if (has_exact && !r.is_exact) continue;
-                if (!init_ref || r.energy < ref_e) {
-                    ref_e = r.energy;
-                    init_ref = true;
-                }
-            }
-
-            for (const auto& r : runs) {
-                const double gap = (ref_e > 1e-12) ? ((r.energy - ref_e) / ref_e * 100.0) : 0.0;
+                const auto gap = reference.gap_percent(r.energy);
                 const double rho = compute_spearman_weight_order(inst, r.route);
                 ofs << cfg.n << ',' << seed << ",\"" << r.algorithm << "\","
-                    << r.energy << ',' << ref_e << ',' << (has_exact ? 1 : 0) << ','
-                    << gap << ',' << r.elapsed_ms << ','
+                    << r.energy << ',' << ref_e << ',' << (has_exact ? 1 : 0) << ',';
+                if (gap) ofs << *gap;
+                ofs << ',' << r.elapsed_ms << ','
                     << r.states_explored << ',' << r.states_pruned << ','
                     << dp_mib << ',' << rho << '\n';
             }
@@ -569,6 +563,7 @@ ProblemInstance priority_variant(
 }
 
 void run_all_experiments(const std::string& out_dir, const std::string& data_prio_dir) {
+    if (!data_prio_dir.empty()) std::filesystem::create_directories(data_prio_dir);
     std::cout << "[benchmark] Running Exp A1 (weight-order correlation)...\n";
     run_exp_a_weight_order(out_dir);
     std::cout << "[benchmark] Running Exp A2 (two-cluster heavy timing tradeoff)...\n";

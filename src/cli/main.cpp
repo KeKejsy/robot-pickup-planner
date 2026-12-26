@@ -32,12 +32,12 @@ void print_usage() {
         << "                                  heaviest_last | weighted_nn | insertion | greedy_2opt |\n"
         << "                                  sa | ga | ga_plain\n"
         << "  -p, --priority <mode>           none | manual | threshold | both (default: none)\n"
-        << "  -t, --threshold <value>         Weight threshold w0 for threshold/both mode\n"
+        << "  -t, --threshold <value>         Nonnegative weight threshold for threshold/both mode\n"
         << "      --w-base <value>            Override robot base weight W_base\n"
         << "      --seed <uint32>             Random seed for SA/GA (default: 42)\n"
         << "      --sa-iters <int>            SA iterations (1..1000000000, default: 120000)\n"
         << "      --sa-restarts <int>         SA restarts (1..1000000, default: 3)\n"
-        << "      --ga-pop <int>              GA population size (1..100000, minimum effective 8)\n"
+        << "      --ga-pop <int>              GA population (1..100000, min effective 8, default: 64)\n"
         << "      --ga-gens <int>             GA generations (1..1000000, default: 150)\n"
         << "      --ga-ls-budget <int>        GA local search passes (0..1000000, default: 12)\n"
         << "      --export-convergence <csv>  Export convergence curves of SA/GA to CSV\n"
@@ -146,7 +146,9 @@ int main(int argc, char* argv[]) {
         }
 
         if (!comparisons_dir.empty()) {
-            if (!experiments_dir.empty()) throw std::invalid_argument("Choose one experiment suite");
+            if (argc != 3) {
+                throw std::invalid_argument("--run-comparisons uses fixed settings and takes only an output directory");
+            }
             robot::run_comparisons(comparisons_dir);
             return 0;
         }

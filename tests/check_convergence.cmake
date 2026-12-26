@@ -50,3 +50,14 @@ execute_process(COMMAND "${CLI}" -s dp
 if(NOT exact MATCHES "Reference: exact optimum" OR NOT exact MATCHES "Error")
     message(FATAL_ERROR "DP should report an exact reference")
 endif()
+
+execute_process(COMMAND "${CLI}" -i data/extreme_cases/zero_energy.csv -s dp
+    OUTPUT_VARIABLE zero COMMAND_ERROR_IS_FATAL ANY)
+if(NOT zero MATCHES "BitmaskDP +0.0000 +--")
+    message(FATAL_ERROR "A zero reference must not produce a percentage")
+endif()
+execute_process(COMMAND "${CLI}" --run-comparisons output --seed 1
+    RESULT_VARIABLE rc ERROR_VARIABLE err OUTPUT_QUIET)
+if(rc EQUAL 0 OR NOT err MATCHES "fixed settings")
+    message(FATAL_ERROR "Comparison runs must not silently ignore a user-defined seed")
+endif()
