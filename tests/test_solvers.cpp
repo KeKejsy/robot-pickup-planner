@@ -3,6 +3,7 @@
 #include "core/bitmask_dp.hpp"
 #include "core/exact_solver.hpp"
 #include "core/heuristic.hpp"
+#include "core/metaheuristic.hpp"
 #include "core/problem.hpp"
 #include "core/solver_types.hpp"
 
@@ -257,4 +258,45 @@ TEST_CASE("Energy reference prefers feasible exact results and never divides by 
     result.energy = 0.0;
     ref.consider(result);
     CHECK_FALSE(ref.gap_percent(0.0).has_value());
+}
+
+TEST_CASE("Extreme CSV scenes have feasible, independently checked solutions") {
+    for (const char* name : {"coincident", "zero_weights", "zero_energy", "all_priority", "weight_contrast"}) {
+        CAPTURE(name);
+        const auto inst = robot::load_csv(std::string(ROBOT_SOURCE_DIR) + "/data/extreme_cases/" + name + ".csv");
+        const auto flags = robot::effective_priority_flags(inst, robot::PriorityMode::Manual);
+        for (bool priority : {false, true}) {
+            CAPTURE(priority);
+            robot::SolveOptions opts;
+            opts.use_priority = priority;
+            const auto exact = robot::solve_brute_force(inst, opts);
+            const auto verify = [&](const robot::SolveResult& r) {
+                CAPTURE(r.algorithm);
+                REQUIRE(r.route.size() == inst.points.size());
+                CHECK(std::isfinite(r.energy));
+                CHECK(r.energy == doctest::Approx(robot::compute_energy(inst, r.route)).epsilon(1e-10));
+                CHECK(r.respects_priority);
+                if (priority) CHECK(robot::satisfies_priority_constraint(r.route, flags));
+                if (r.is_exact) CHECK(r.energy == doctest::Approx(exact.energy).epsilon(1e-10));
+                CHECK(r.energy >= exact.energy - 1e-10 * (1 + exact.energy));
+                if (inst.description == "zero_energy") CHECK(r.energy == 0.0);
+                for (const auto& p : r.convergence) CHECK(std::isfinite(p.best_energy));
+            };
+            verify(exact);
+            verify(robot::solve_bitmask_dp(inst, opts));
+            verify(robot::solve_backtracking(inst, opts));
+            verify(robot::solve_backtracking(inst, opts, true));
+            verify(robot::solve_multi_greedy_2opt(inst, opts));
+            robot::SAOptions sa;
+            sa.iterations = 400;
+            verify(robot::solve_simulated_annealing(inst, opts, sa));
+            robot::GAOptions ga;
+            ga.population_size = 12;
+            ga.generations = 5;
+            for (const bool local_search : {false, true}) {
+                ga.memetic_local_search = local_search;
+                verify(robot::solve_genetic_algorithm(inst, opts, ga));
+            }
+        }
+    }
 }

@@ -1,0 +1,6 @@
+# W_base=0, desc=zero_energy
+id,x,y,weight,priority
+1,3,4,0,0
+2,0,0,0,1
+3,-7,3,0,0
+4,2,-5,0,1
