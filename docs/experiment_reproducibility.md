@@ -49,3 +49,5 @@ Get-Content build/check/ga.csv -TotalCount 4
 新版 CLI 会拒绝非正代数和负局部搜索预算。种群大小为 1 时，求解器仍使用 8 个个体。预期文件第三行包含 `ga_seed=17, ga_pop=8, ga_gens=1, ga_ls=0, ga_ls_budget=0`。
 
 前一版（28435d4）在 Windows UCRT64、GCC 15.2、SFML 3.0.2 下完成验证。20 个 doctest 用例和 CLI 导出集成测试通过。独立检查了 26 组场景的 322 条路径。重新运行第五阶段实验后，5 份 CSV 共 4,000 条记录，除 `elapsed_ms` 外各列与基线相同。
+
+新版的校验规则、收敛图和独立实验命令见 [A、C 类修改与实验记录](planner_v2.md)。
