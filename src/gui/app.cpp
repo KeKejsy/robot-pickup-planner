@@ -30,6 +30,51 @@ void copy_to_buf(char* dst, std::size_t cap, const std::string& s) {
     std::snprintf(dst, cap, "%s", s.c_str());
 }
 
+// SA samples are nonuniform. Hold the last observed value until the next sample.
+// A final polish may share the last generation index and produce a vertical step.
+void draw_convergence(const SolverEntry& entry, bool by_time) {
+    const auto& curve = entry.result.convergence;
+    auto x_value = [by_time](const ConvergencePoint& p) {
+        return by_time ? p.elapsed_ms : static_cast<double>(p.iteration);
+    };
+    const double xmax = x_value(curve.back());
+    const auto [lo, hi] = std::minmax_element(curve.begin(), curve.end(),
+        [](const auto& a, const auto& b) { return a.best_energy < b.best_energy; });
+    const double range = hi->best_energy - lo->best_energy;
+    const auto color = ImGui::GetColorU32(ImVec4(entry.color));
+    ImGui::TextColored(ImVec4(entry.color), "%s  %.2f -> %.2f", entry.display_name.c_str(),
+                       curve.front().best_energy, curve.back().best_energy);
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    const float width = std::max(12.0f, ImGui::GetContentRegionAvail().x);
+    constexpr float height = 72.0f;
+    ImGui::Dummy({width, height});
+    auto* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(pos, {pos.x + width, pos.y + height}, ImGui::GetColorU32(ImGuiCol_FrameBg), 3);
+    auto position = [&](const ConvergencePoint& p) {
+        const double x = xmax > 0 ? x_value(p) / xmax : 0.0;
+        const double y = range > 0 ? (hi->best_energy - p.best_energy) / range : 0.5;
+        return ImVec2(pos.x + 4 + (width - 8) * x, pos.y + 4 + (height - 8) * y);
+    };
+    ImVec2 prev = position(curve.front());
+    const auto* sample = &curve.front();
+    for (const auto& pt : curve) {
+        const ImVec2 cur = position(pt);
+        draw->AddLine(prev, {cur.x, prev.y}, color, 1.8f);
+        draw->AddLine({cur.x, prev.y}, cur, color, 1.8f);
+        if (cur.x <= ImGui::GetMousePos().x) sample = &pt;
+        prev = cur;
+    }
+    draw->AddCircleFilled(prev, 2.5f, color);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("迭代 %llu   %.3f ms   能耗 %.4f",
+            static_cast<unsigned long long>(sample->iteration), sample->elapsed_ms, sample->best_energy);
+    }
+    const auto label = by_time ? std::format("{:.2f} ms", xmax) : std::format("{} 次迭代", curve.back().iteration);
+    ImGui::TextDisabled("0");
+    ImGui::SameLine(width - ImGui::CalcTextSize(label.c_str()).x);
+    ImGui::TextDisabled("%s", label.c_str());
+}
+
 } // namespace
 
 RobotGuiApp::RobotGuiApp() {
@@ -154,7 +199,7 @@ void RobotGuiApp::clear_results() {
         e.spearman_rho = 0.0;
     }
     primary_result_idx_ = -1;
-    best_ref_energy_ = 0.0;
+    reference_ = {};
     has_penalty_compare_ = false;
     anim_playing_ = false;
     anim_visible_ = false;
@@ -256,31 +301,15 @@ void RobotGuiApp::run_selected_solvers() {
         }
     }
 
-    // Choose best reference energy & default primary route.
-    bool has_exact = false;
-    for (const auto& e : solvers_) {
-        if (e.enabled && e.result.is_exact) has_exact = true;
-    }
-    best_ref_energy_ = 0.0;
+    reference_ = {};
     primary_result_idx_ = -1;
-    double best_overall = 0.0;
-    bool has_any = false;
     for (std::size_t i = 0; i < solvers_.size(); ++i) {
         const auto& e = solvers_[i];
         if (!e.enabled) continue;
-        if (!has_any || e.result.energy < best_overall) {
-            best_overall = e.result.energy;
+        reference_.consider(e.result);
+        if (primary_result_idx_ < 0 ||
+            e.result.energy < solvers_[static_cast<std::size_t>(primary_result_idx_)].result.energy) {
             primary_result_idx_ = static_cast<int>(i);
-            has_any = true;
-        }
-    }
-    has_any = false;
-    for (const auto& e : solvers_) {
-        if (!e.enabled) continue;
-        if (has_exact && !e.result.is_exact) continue;
-        if (!has_any || e.result.energy < best_ref_energy_) {
-            best_ref_energy_ = e.result.energy;
-            has_any = true;
         }
     }
     if (primary_result_idx_ >= 0) {
@@ -320,19 +349,15 @@ void RobotGuiApp::run_priority_penalty_compare() {
         } else {
             r_free = solve_simulated_annealing(inst_, free_opts, sa_opts_);
             r_prio = solve_simulated_annealing(inst_, prio_opts, sa_opts_);
-            penalty_algo_name_ = "模拟退火 (SA)";
+            penalty_algo_name_ = "模拟退火估计 (SA)";
         }
         has_penalty_compare_ = true;
         penalty_free_energy_ = r_free.energy;
         penalty_prio_energy_ = r_prio.energy;
         penalty_prio_count_ = p;
-        penalty_pct_ = (r_free.energy > 1e-9)
-            ? (r_prio.energy - r_free.energy) / r_free.energy * 100.0
-            : 0.0;
-        std::ostringstream msg;
-        msg << "代价对比完成 (" << penalty_algo_name_ << "): ΔE = "
-            << std::fixed << std::setprecision(2) << penalty_pct_ << "%";
-        status_msg_ = msg.str();
+        const auto gap = EnergyReference{r_free.energy, r_free.is_exact}.gap_percent(r_prio.energy);
+        penalty_pct_ = gap ? std::format("{:+.2f}%", *gap) : "--";
+        status_msg_ = "代价对比完成 (" + penalty_algo_name_ + ")  " + penalty_pct_;
     } catch (const std::exception& ex) {
         status_msg_ = std::string("对比失败: ") + ex.what();
     }
@@ -816,23 +841,31 @@ void RobotGuiApp::draw_side_panel(const sf::FloatRect& panel_rect, const sf::Flo
             }
             if (has_penalty_compare_) {
                 ImGui::TextWrapped(
-                    "[%s] P=%d | 无约束: %.2f | 约束: %.2f | 额外代价: %+.2f%%",
+                    "[%s] P=%d | 无约束: %.2f | 约束: %.2f | 额外代价: %s",
                     penalty_algo_name_.c_str(),
                     penalty_prio_count_,
                     penalty_free_energy_,
                     penalty_prio_energy_,
-                    penalty_pct_
+                    penalty_pct_.c_str()
                 );
             }
 
             ImGui::Separator();
-            if (ImGui::BeginTable("ResultsTbl", 6,
-                ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit)) {
+            if (reference_.energy) {
+                ImGui::Text("%s  %.2f", reference_.exact ? "误差基准为精确解" : "差距基准为本次最佳解（未求精确解）",
+                            *reference_.energy);
+            }
+            const auto rows = std::count_if(solvers_.begin(), solvers_.end(), [](const auto& e) { return e.enabled; });
+            const float height = (std::min(5, static_cast<int>(rows)) + 1) *
+                                 (ImGui::GetFrameHeight() + ImGui::GetStyle().CellPadding.y * 2) + 10.0f;
+            if (ImGui::BeginTable("ResultsTbl", 6, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, {0, height})) {
+                ImGui::TableSetupScrollFreeze(0, 1);
                 ImGui::TableSetupColumn("主");
                 ImGui::TableSetupColumn("叠");
                 ImGui::TableSetupColumn("算法");
                 ImGui::TableSetupColumn("能耗");
-                ImGui::TableSetupColumn("误差%");
+                ImGui::TableSetupColumn(reference_.exact ? "误差%" : "差距%");
                 ImGui::TableSetupColumn("ms / rho");
                 ImGui::TableHeadersRow();
 
@@ -874,10 +907,8 @@ void RobotGuiApp::draw_side_panel(const sf::FloatRect& panel_rect, const sf::Flo
                     }
 
                     ImGui::TableSetColumnIndex(4);
-                    const double gap = (best_ref_energy_ > 1e-9)
-                        ? (e.result.energy - best_ref_energy_) / best_ref_energy_ * 100.0
-                        : 0.0;
-                    ImGui::Text("%.2f%%", gap);
+                    if (const auto gap = reference_.gap_percent(e.result.energy)) ImGui::Text("%.2f%%", *gap);
+                    else ImGui::TextUnformatted("--");
 
                     ImGui::TableSetColumnIndex(5);
                     ImGui::Text("%.2f / %+.2f", e.result.elapsed_ms, e.spearman_rho);
@@ -893,24 +924,12 @@ void RobotGuiApp::draw_side_panel(const sf::FloatRect& panel_rect, const sf::Flo
                 if (e.enabled && !e.result.convergence.empty()) {
                     if (!any_conv) {
                         ImGui::Separator();
-                        ImGui::TextUnformatted("收敛曲线 (最优能耗随迭代变化)");
+                        ImGui::TextUnformatted("收敛曲线（最优能耗）");
+                        ImGui::SameLine();
+                        ImGui::Checkbox("按耗时绘制", &plot_time_);
                         any_conv = true;
                     }
-                    std::vector<float> ys;
-                    ys.reserve(e.result.convergence.size());
-                    for (const auto& pt : e.result.convergence) {
-                        ys.push_back(static_cast<float>(pt.best_energy));
-                    }
-                    ImGui::PlotLines(
-                        e.display_name.c_str(),
-                        ys.data(),
-                        static_cast<int>(ys.size()),
-                        0,
-                        nullptr,
-                        FLT_MAX,
-                        FLT_MAX,
-                        {0.0f, 70.0f}
-                    );
+                    draw_convergence(e, plot_time_);
                 }
             }
             if (any_conv) {

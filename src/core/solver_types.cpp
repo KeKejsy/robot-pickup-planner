@@ -1,8 +1,25 @@
 #include "core/solver_types.hpp"
 
+#include <cmath>
 #include <numeric>
 
 namespace robot {
+
+void EnergyReference::consider(const SolveResult& result) noexcept {
+    if (!result.respects_priority || !std::isfinite(result.energy)) return;
+    if (!energy || (result.is_exact && !exact) ||
+        (result.is_exact == exact && result.energy < *energy)) {
+        energy = result.energy;
+        exact = result.is_exact;
+    }
+}
+
+std::optional<double> EnergyReference::gap_percent(double value) const noexcept {
+    if (!energy || *energy <= 0.0) return std::nullopt;
+    const double gap = (value - *energy) / *energy * 100.0;
+    if (!std::isfinite(gap)) return std::nullopt;
+    return gap;
+}
 
 DistanceMatrix DistanceMatrix::build(const ProblemInstance& inst) {
     DistanceMatrix dm;

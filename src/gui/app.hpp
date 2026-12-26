@@ -107,14 +107,15 @@ private:
     std::string solved_header_;
     std::vector<SolverEntry> solvers_;
     int primary_result_idx_ = -1;
-    double best_ref_energy_ = 0.0;
+    EnergyReference reference_;
+    bool plot_time_ = false;
 
     // Free vs Priority quick comparison summary
     bool has_penalty_compare_ = false;
     std::string penalty_algo_name_;
     double penalty_free_energy_ = 0.0;
     double penalty_prio_energy_ = 0.0;
-    double penalty_pct_ = 0.0;
+    std::string penalty_pct_;
     int penalty_prio_count_ = 0;
 
     // Animation state

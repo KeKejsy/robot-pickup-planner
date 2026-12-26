@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -55,6 +56,15 @@ struct SolveResult {
     bool is_exact = false;
     bool respects_priority = true;
     std::vector<ConvergencePoint> convergence;
+};
+
+// A heuristic incumbent is a comparison point, not a proof of optimality.
+struct EnergyReference {
+    std::optional<double> energy;
+    bool exact = false;
+
+    void consider(const SolveResult& result) noexcept;
+    std::optional<double> gap_percent(double value) const noexcept;
 };
 
 // Splits point indices [0, N) into (priority_indices, normal_indices) when use_priority is true.

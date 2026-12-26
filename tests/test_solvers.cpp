@@ -233,3 +233,28 @@ TEST_CASE("Exact solver guards throw for oversized inputs") {
     CHECK_THROWS_AS(robot::solve_backtracking(inst17), std::invalid_argument);
     CHECK_THROWS_AS(robot::solve_bitmask_dp(inst17, {}, 1024ull), std::invalid_argument);
 }
+
+TEST_CASE("Energy reference prefers feasible exact results and never divides by zero") {
+    robot::EnergyReference ref;
+    CHECK_FALSE(ref.gap_percent(0.0).has_value());
+    robot::SolveResult result;
+    result.energy = 110.0;
+    ref.consider(result);
+    CHECK_FALSE(ref.exact);
+    CHECK(ref.gap_percent(110.0).value() == doctest::Approx(0.0));
+    result.energy = 100.0;
+    result.is_exact = true;
+    ref.consider(result);
+    result.energy = 80.0;
+    result.is_exact = false;
+    ref.consider(result);
+    result.is_exact = true;
+    result.respects_priority = false;
+    ref.consider(result);
+    CHECK(ref.exact);
+    CHECK(ref.gap_percent(110.0).value() == doctest::Approx(10.0));
+    result.respects_priority = true;
+    result.energy = 0.0;
+    ref.consider(result);
+    CHECK_FALSE(ref.gap_percent(0.0).has_value());
+}

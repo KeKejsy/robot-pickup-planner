@@ -57,16 +57,17 @@ std::string format_route_ids(const robot::ProblemInstance& inst, const std::vect
 void print_result_row(
     const robot::ProblemInstance& inst,
     const robot::SolveResult& res,
-    double ref_energy,
+    const robot::EnergyReference& reference,
     bool show_route
 ) {
-    const double gap_pct =
-        (ref_energy > 0.0) ? ((res.energy - ref_energy) / ref_energy * 100.0) : 0.0;
+    const auto gap = reference.gap_percent(res.energy);
     std::cout << std::left << std::setw(38) << res.algorithm
               << std::right << std::fixed << std::setprecision(4)
               << std::setw(14) << res.energy
-              << std::setprecision(3) << std::setw(10) << gap_pct << '%'
-              << std::setw(11) << res.elapsed_ms
+              << std::setprecision(3);
+    if (gap) std::cout << std::setw(10) << *gap << '%';
+    else std::cout << std::setw(11) << "--";
+    std::cout << std::setw(11) << res.elapsed_ms
               << std::setw(14) << res.states_explored
               << std::setw(12) << res.states_pruned
               << "  " << (res.is_exact ? "exact" : "heur")
@@ -244,30 +245,21 @@ int main(int argc, char* argv[]) {
             run_one(solver);
         }
 
-        double ref_energy = results.empty() ? 0.0 : results.front().energy;
-        const bool has_exact = std::any_of(results.begin(), results.end(), [](const auto& x) {
-            return x.is_exact;
-        });
-        for (const auto& r : results) {
-            if (has_exact) {
-                if (r.is_exact) {
-                    ref_energy = std::min(ref_energy, r.energy);
-                }
-            } else {
-                ref_energy = std::min(ref_energy, r.energy);
-            }
-        }
-
+        robot::EnergyReference reference;
+        for (const auto& result : results) reference.consider(result);
+        std::cout << (reference.exact ? "Reference: exact optimum" : "Reference: best in this run (heuristic)");
+        if (reference.energy) std::cout << " = " << *reference.energy;
+        std::cout << '\n';
         std::cout << std::left << std::setw(38) << "Algorithm"
                   << std::right << std::setw(14) << "Energy"
-                  << std::setw(11) << "Gap"
+                  << std::setw(11) << (reference.exact ? "Error" : "Gap")
                   << std::setw(11) << "Time(ms)"
                   << std::setw(14) << "Explored"
                   << std::setw(12) << "Pruned"
                   << "  Type  Prio\n"
                   << std::string(114, '-') << '\n';
         for (const auto& r : results) {
-            print_result_row(inst, r, ref_energy, show_route);
+            print_result_row(inst, r, reference, show_route);
         }
 
         if (!convergence_csv.empty()) {

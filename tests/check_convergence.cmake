@@ -41,3 +41,12 @@ expect_rejected(--sa-restarts 1x)
 expect_rejected(--ga-pop 2147483647)
 expect_rejected(--ga-gens 0)
 expect_rejected(--ga-ls-budget -1)
+
+if(NOT output MATCHES "Reference: best in this run" OR NOT output MATCHES "Gap")
+    message(FATAL_ERROR "Heuristic results must be labeled relative to this run")
+endif()
+execute_process(COMMAND "${CLI}" -s dp
+    OUTPUT_VARIABLE exact COMMAND_ERROR_IS_FATAL ANY)
+if(NOT exact MATCHES "Reference: exact optimum" OR NOT exact MATCHES "Error")
+    message(FATAL_ERROR "DP should report an exact reference")
+endif()
